@@ -81,6 +81,11 @@ FINISH = """async (route) => {
   document.querySelector("#after").textContent = "";
   document.querySelector("#tmux-window").textContent = "0:bash*";
   for (const el of document.querySelectorAll("[style]")) el.removeAttribute("style");
+  // Cloudflare's "e-mail obfuscation" would replace every address (even the
+  // prompt, user@johanbaskovec.fr) by "[email protected]" fixed by its own
+  // script: wrong without JavaScript. These comments tell it to skip the page.
+  document.body.prepend(document.createComment("email_off"));
+  document.body.append(document.createComment("/email_off"));
   const root = document.documentElement;
   root.classList.remove("js", "ready");
   if (!root.classList.length) root.removeAttribute("class");

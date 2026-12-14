@@ -25,7 +25,7 @@
   <script src="/js.js"></script>
   <script type="module" src="/commands.js"></script>
 </head>
-<body>
+<body><!--email_off-->
   <main id="screen">
     <div id="output" role="log" aria-live="polite"><div class="line echo"><span class="ps1"><span class="userhost">user@johanbaskovec.fr</span>:<span class="path">~</span>$ </span>contact</div><div class="line">E-mail: <a href="mailto:contact@johanbaskovec.fr" class="ext">contact@johanbaskovec.fr</a></div><div class="line">&nbsp;</div><div class="line">Or write to me right here:</div><form class="contact" novalidate="" method="post" action="/api/contact"><div class="line"></div><div class="line rule">--- contact form ---------------------------------------</div><label class="field input"><span class="label">name    &gt; </span><input name="name" autocomplete="name" maxlength="100" spellcheck="false" disabled="" value="%NAME%"></label><label class="field input"><span class="label">e-mail  &gt; </span><input name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" spellcheck="false" disabled="" value="%EMAIL%"></label><label class="field textarea"><span class="label">message &gt; </span><textarea name="message" rows="4" maxlength="5000" spellcheck="true" disabled="">%MESSAGE%</textarea></label><input name="website" tabindex="-1" autocomplete="off" class="trap" aria-hidden="true" disabled=""><input type="hidden" name="lang" value="en" disabled=""><div class="line buttons"><button type="submit" disabled="">[ send ]</button> <button type="button" class="js-only" disabled="">[ cancel ]</button></div><div class="line dim js-only">Enter: next field. Ctrl+Enter: send. Esc: cancel.</div><div class="line dim">Your message is only used to answer you (<a href="https://johanbaskovec.fr/en/privacy" class="ext" target="_blank" rel="noopener noreferrer">privacy</a>).</div><div class="line rule">--------------------------------------------------------</div><div class="status"><div class="line ok">[ OK ] Message sent. Thank you! I'll get back to you soon.</div></div></form><!--end--></div>
     <!-- Without JavaScript, the prompt is a plain form: the server runs the command. -->
@@ -44,4 +44,5 @@
 
 
 
-</body></html>
+
+<!--/email_off--></body></html>

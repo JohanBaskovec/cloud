@@ -25,7 +25,7 @@
   <script src="/js.js"></script>
   <script type="module" src="/commands.js"></script>
 </head>
-<body>
+<body><!--email_off-->
   <main id="screen">
     <div id="output" role="log" aria-live="polite"><div class="line echo"><span class="ps1"><span class="userhost">user@johanbaskovec.fr</span>:<span class="path">~</span>$ </span>contact</div><div class="line">E-mail : <a href="mailto:contact@johanbaskovec.fr" class="ext">contact@johanbaskovec.fr</a></div><div class="line">&nbsp;</div><div class="line">Ou écrivez-moi directement ici :</div><form class="contact form-active" novalidate="" method="post" action="/api/contact"><div class="line"></div><div class="line rule">--- formulaire de contact ------------------------------</div><label class="field input"><span class="label">nom     &gt; </span><input name="name" autocomplete="name" maxlength="100" spellcheck="false" value="%NAME%"></label><label class="field input"><span class="label">e-mail  &gt; </span><input name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" spellcheck="false" value="%EMAIL%"></label><label class="field textarea"><span class="label">message &gt; </span><textarea name="message" rows="4" maxlength="5000" spellcheck="true">%MESSAGE%</textarea></label><input name="website" tabindex="-1" autocomplete="off" class="trap" aria-hidden="true"><input type="hidden" name="lang" value="fr"><div class="line buttons"><button type="submit">[ envoyer ]</button> <button type="button" class="js-only">[ annuler ]</button></div><div class="line dim js-only">Entrée : champ suivant. Ctrl+Entrée : envoyer. Échap : annuler.</div><div class="line dim">Votre message sert uniquement à vous répondre (<a href="https://johanbaskovec.fr/fr/confidentialite" class="ext" target="_blank" rel="noopener noreferrer">confidentialité</a>).</div><div class="line rule">--------------------------------------------------------</div><div class="status"><!--status--></div></form><!--end--></div>
     <!-- Without JavaScript, the prompt is a plain form: the server runs the command. -->
@@ -43,4 +43,5 @@
 
 
 
-</body></html>
+
+<!--/email_off--></body></html>
