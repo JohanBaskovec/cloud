@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Todo</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css?v=2">
+  <script src="/app.js?v=2" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Todo</h1>
+
+    <section id="auth-view" hidden>
+      <form id="auth-form" novalidate>
+        <label>Username <input name="username" autocomplete="username" required></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+        <div class="row">
+          <button type="submit" data-action="login">Log in</button>
+          <button type="submit" data-action="register" class="secondary">Create account</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="todo-view" hidden>
+      <p class="row between">
+        <span>Logged in as <strong id="username"></strong></span>
+        <button id="logout" class="secondary">Log out</button>
+      </p>
+      <form id="new-todo" class="row" novalidate>
+        <input name="title" placeholder="What needs doing?" maxlength="500" required autofocus>
+        <button type="submit">Add</button>
+      </form>
+      <ul id="todos"></ul>
+      <p class="hint">Double-click a todo to edit it.</p>
+    </section>
+
+    <p id="error" role="alert"></p>
+  </main>
+</body>
+</html>

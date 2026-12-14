@@ -1,0 +1,33 @@
+[Unit]
+Description=Todo app (Rust/Axum)
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/todo
+Environment=DATABASE_URL=sqlite:///var/lib/todo/todo.db
+Environment=BIND=127.0.0.1:3000
+Environment=RUST_LOG=todo=info,tower_http=info
+Environment=NO_COLOR=1
+Restart=on-failure
+
+# Run as a throwaway unprivileged user; systemd creates /var/lib/todo for the database.
+DynamicUser=yes
+StateDirectory=todo
+
+# Sandboxing: the process can only write to its state directory.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
