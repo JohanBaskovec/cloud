@@ -1,0 +1,41 @@
+[Unit]
+Description=Notes app (Rust/Axum)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/notes
+Environment=DATABASE_URL=sqlite:///var/lib/notes/notes.db
+Environment=ACCOUNTS_DATABASE_URL=sqlite:///var/lib/accounts/accounts.db
+Environment=COOKIE_DOMAIN=johanbaskovec.fr
+Environment=BIND=127.0.0.1:3002
+Environment=RUST_LOG=notes=info,common=info,tower_http=info
+Environment=NO_COLOR=1
+StateDirectory=notes accounts
+Restart=on-failure
+RestartSec=2
+
+# All apps run as the same unprivileged user so they can share the accounts
+# database in /var/lib/accounts. systemd creates the state directories.
+User=webapps
+Group=webapps
+# Databases are readable only by webapps (they contain password hashes).
+UMask=0077
+
+# Sandboxing: the process can only write to its state directories.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

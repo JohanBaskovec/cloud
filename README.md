@@ -7,6 +7,7 @@ A Cargo workspace with small Rust web apps that share one user account system.
 | `common/`   | Shared library: accounts and sessions, end-to-end encryption (browser side), API errors, server helpers | | |
 | `todo/`     | Todo list                                                   | 3000 | https://todo.johanbaskovec.fr     |
 | `calendar/` | Offline-first calendar (installable app), push reminders    | 3001 | https://calendar.johanbaskovec.fr |
+| `notes/`    | Markdown notes with live preview                            | 3002 | https://notes.johanbaskovec.fr    |
 
 ## Shared accounts
 
@@ -17,8 +18,8 @@ keyed by the account's `user_id`. Account ids are never reused.
 
 ## End-to-end encryption
 
-The server can't read the users' data: todo texts, event titles, notes and
-reminder settings are encrypted in the browser (`common/static/e2ee.js`,
+The server can't read the users' data: todos, notes, and event titles, event
+notes and reminder settings are encrypted in the browser (`common/static/e2ee.js`,
 WebCrypto only) and stored as opaque `"v1.<base64url>"` blobs. Event times
 (start, end, all-day, reminder time) stay readable, so the server can send
 reminders (and later, maybe, show free/busy).
@@ -30,7 +31,7 @@ reminders (and later, maybe, show free/busy).
 - **Data key:** a random AES-256-GCM key encrypts the data. The server stores
   it only wrapped (encrypted) by the unlock key, and by the recovery key, so
   any device with the password can open it. Each encrypted value is bound to
-  its record (`todo:<id>`, `calendar-event:<id>`), so the server can't swap
+  its record (`todo:<id>`, `calendar-event:<id>`, `note:<id>`), so the server can't swap
   values between records undetected.
 - **Recovery key:** 128 random bits shown once at registration (26 characters).
   It's the only way back in after a forgotten password: `/recover/*` unwraps
@@ -83,4 +84,5 @@ Against production they create random `e2e-*` users; delete them afterwards.
     [BROWSER=firefox] /root/e2e-venv/bin/python todo/e2e/test_frontend.py https://todo.johanbaskovec.fr
     [BROWSER=firefox] /root/e2e-venv/bin/python calendar/e2e/test_calendar.py https://calendar.johanbaskovec.fr
     /root/e2e-venv/bin/python calendar/e2e/test_sw_push.py https://calendar.johanbaskovec.fr   # Chromium only
+    [BROWSER=firefox] /root/e2e-venv/bin/python notes/e2e/test_notes.py https://notes.johanbaskovec.fr
     /root/e2e-venv/bin/python calendar/e2e/test_reminders.py target/debug/calendar   # local, fake push service
