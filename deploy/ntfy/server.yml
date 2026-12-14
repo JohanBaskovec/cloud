@@ -1,0 +1,17 @@
+# ntfy: push notifications to Johan's phone (server alerts).
+# Only reachable through nginx (ntfy.johanbaskovec.fr). Everything is denied
+# unless a user is explicitly allowed: see `ntfy access`.
+base-url: "https://ntfy.johanbaskovec.fr"
+listen-http: "127.0.0.1:3004"
+behind-proxy: true
+
+cache-file: "/var/lib/ntfy/cache.db"
+cache-duration: "168h"   # a phone that was off for a week still gets the alerts
+
+auth-file: "/var/lib/ntfy/user.db"
+auth-default-access: "deny-all"
+
+# No web app, no sign-up, no attachments, no e-mail: only the phone app.
+web-root: "disable"
+enable-signup: false
+enable-login: false

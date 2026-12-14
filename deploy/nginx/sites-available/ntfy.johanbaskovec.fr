@@ -1,0 +1,20 @@
+# ntfy: push notifications to the phone app (server alerts). The app keeps a
+# long-lived connection (WebSocket or HTTP stream) open, hence no buffering
+# and the long timeout; ntfy sends a keepalive every 45 s.
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name ntfy.johanbaskovec.fr;
+    include snippets/tls-johanbaskovec.fr.conf;
+    client_max_body_size 16k;
+
+    location / {
+        proxy_pass http://127.0.0.1:3004;
+        include snippets/proxy-app.conf;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 3m;
+        proxy_send_timeout 3m;
+    }
+}
