@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["common", "todo", "calendar", "notes"]
+members = ["common", "todo", "calendar", "notes", "site"]
 
 [profile.release]
 strip = true

@@ -8,6 +8,7 @@ A Cargo workspace with small Rust web apps that share one user account system.
 | `todo/`     | Todo list                                                   | 3000 | https://todo.johanbaskovec.fr     |
 | `calendar/` | Offline-first calendar (installable app), push reminders    | 3001 | https://calendar.johanbaskovec.fr |
 | `notes/`    | Markdown notes with live preview                            | 3002 | https://notes.johanbaskovec.fr    |
+| `site/`     | Personal website that looks like a terminal, contact form (no accounts) | 3003 | https://johanbaskovec.fr |
 
 ## Shared accounts
 
@@ -75,6 +76,7 @@ Data lives in `/var/lib/<app>/` and `/var/lib/accounts/`.
 | `BIND`                  | all      | Listen address (keep on 127.0.0.1)              |
 | `VAPID_SUBJECT`         | calendar | Contact URL sent to push services               |
 | `PUSH_ALLOW_ANY_ENDPOINT` | calendar | Tests only                                    |
+| `SMTP_*`, `MAIL_*`      | site     | Contact form e-mail, see `site/README.md`       |
 
 ## Tests
 
@@ -86,3 +88,4 @@ Against production they create random `e2e-*` users; delete them afterwards.
     /root/e2e-venv/bin/python calendar/e2e/test_sw_push.py https://calendar.johanbaskovec.fr   # Chromium only
     [BROWSER=firefox] /root/e2e-venv/bin/python notes/e2e/test_notes.py https://notes.johanbaskovec.fr
     /root/e2e-venv/bin/python calendar/e2e/test_reminders.py target/debug/calendar   # local, fake push service
+    [BROWSER=firefox] /root/e2e-venv/bin/python site/e2e/test_site.py target/debug/site  # local, fake mail server

@@ -1,0 +1,49 @@
+[Unit]
+Description=johanbaskovec.fr website (Rust/Axum)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/site
+Environment=DATABASE_URL=sqlite:///var/lib/site/site.db
+Environment=BIND=127.0.0.1:3003
+Environment=RUST_LOG=site=info,common=info,tower_http=info
+Environment=NO_COLOR=1
+# Contact form e-mails go through OVH, which hosts the domain's mail (SPF).
+Environment=SMTP_HOST=ssl0.ovh.net
+Environment=SMTP_PORT=465
+Environment=SMTP_SECURITY=tls
+# Log in as the real mailbox (contact@ is only a redirection to it).
+Environment=SMTP_USERNAME=johan@johanbaskovec.fr
+Environment=MAIL_TO=contact@johanbaskovec.fr
+# The mailbox password: /etc/credstore/site-smtp-password (root only). systemd
+# passes it to the service; if the file doesn't exist, messages are only stored.
+ImportCredential=site-smtp-password
+StateDirectory=site
+Restart=on-failure
+RestartSec=2
+
+# All apps run as the same unprivileged user so they can share the accounts
+# database in /var/lib/accounts. systemd creates the state directories.
+User=webapps
+Group=webapps
+# Databases are readable only by webapps (they contain password hashes).
+UMask=0077
+
+# Sandboxing: the process can only write to its state directories.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
