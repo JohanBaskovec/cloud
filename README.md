@@ -63,7 +63,8 @@ Cloudflare. To deploy a new version of an app:
     systemctl restart calendar
 
 Service files are in each app's `deploy/` folder (copy to `/etc/systemd/system/`).
-Data lives in `/var/lib/<app>/` and `/var/lib/accounts/`.
+Data lives in `/var/lib/<app>/` and `/var/lib/accounts/`. Nightly copies of the
+databases are kept 14 days in `/var/backups/apps/` (see `deploy/backup/README.md`).
 
 ## Configuration (environment variables)
 

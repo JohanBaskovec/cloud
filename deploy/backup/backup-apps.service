@@ -1,0 +1,27 @@
+[Unit]
+Description=Copy the apps' databases to /var/backups/apps
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/backup-apps
+# Same user as the apps, so SQLite's side files keep the right owner.
+User=webapps
+Group=webapps
+UMask=0077
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/backups/apps
+# SQLite needs to write the databases' -shm side files even to read them.
+ReadWritePaths=/var/lib/accounts /var/lib/todo /var/lib/calendar /var/lib/notes /var/lib/site
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
