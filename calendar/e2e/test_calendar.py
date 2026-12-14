@@ -1,0 +1,192 @@
+"""Browser end-to-end test for the calendar: views, editing, offline use and
+sync between two devices.
+
+Usage: [BROWSER=firefox] python test_calendar.py http://localhost:3998
+Creates a random e2e-* user (delete it afterwards when run against production).
+"""
+
+import datetime as dt
+import os
+import secrets
+import sys
+
+from playwright.sync_api import expect, sync_playwright
+
+BASE = sys.argv[1].rstrip("/")
+USER = f"e2e-cal-{secrets.token_hex(3)}"
+PASSWORD = "calendar-test-pw"
+TODAY = dt.date.today()
+HOUR_PX = 48
+
+problems = []
+
+
+def watch(page, name):
+    page.on("pageerror", lambda e: problems.append(f"{name} page error: {e}"))
+    page.on("console", lambda m: m.type == "error" and problems.append(f"{name} console: {m.text}"))
+
+
+def step(msg):
+    print(f"  ✓ {msg}")
+
+
+def login(page, action="Log in"):
+    page.goto(BASE)
+    page.fill("[name=username]", USER)
+    page.fill("[name=password]", PASSWORD)
+    page.click(f"text={action}")
+    expect(page.locator("#app")).to_be_visible()
+
+
+def new_event(page, title, start, end, all_day=False):
+    page.click("#add")
+    expect(page.locator("#editor")).to_be_visible()
+    page.fill("[name=title]", title)
+    if all_day:
+        page.check("[name=all_day]")
+    page.fill("[name=start_date]", start.strftime("%Y-%m-%d"))
+    if not all_day:
+        page.fill("[name=start_time]", start.strftime("%H:%M"))
+    page.fill("[name=end_date]", end.strftime("%Y-%m-%d"))
+    if not all_day:
+        page.fill("[name=end_time]", end.strftime("%H:%M"))
+    page.click("#editor button[type=submit]")
+    expect(page.locator("#editor")).to_be_hidden()
+
+
+def at(hour, minute=0, day=TODAY):
+    return dt.datetime.combine(day, dt.time(hour, minute))
+
+
+def server_titles(playwright, context):
+    """Ask the server directly (not the page) what it has."""
+    api = playwright.request.new_context(base_url=BASE, storage_state=context.storage_state())
+    data = api.post("/api/sync", data={"cursor": 0}).json()
+    api.dispose()
+    return sorted(e["title"] for e in data["events"])
+
+
+def wait_synced(page):
+    expect(page.locator("#sync-status")).to_have_text("", timeout=15_000)
+
+
+with sync_playwright() as p:
+    engine = p.firefox if os.environ.get("BROWSER") == "firefox" else p.chromium
+    launch = {} if engine is p.firefox else {"executable_path": "/usr/bin/chromium"}
+    browser = engine.launch(**launch)
+
+    # ---- Device A: a phone ----
+    phone = browser.new_context(viewport={"width": 412, "height": 860}, has_touch=True)
+    a = phone.new_page()
+    watch(a, "phone")
+    login(a, "Create account")
+    step("register on the phone")
+
+    a.click("[data-view=day]")
+    expect(a).to_have_url(f"{BASE}/#day/{TODAY}")
+    expect(a.locator(".tg.single")).to_be_visible()  # day grid has replaced the week grid
+    body_height = a.locator(".tg-body").evaluate("e => e.offsetHeight")
+    assert body_height == 24 * HOUR_PX, body_height
+    expect(a.locator(".tg-hours span")).to_have_count(24)
+    step("day view is a 24-hour grid, midnight to midnight")
+
+    new_event(a, "Dentist", at(10), at(11))
+    expect(a.locator(".tg-event", has_text="Dentist")).to_be_visible()
+    new_event(a, "Call", at(10, 30), at(11, 30))
+    widths = [a.locator(".tg-event", has_text=t).evaluate("e => e.offsetWidth") for t in ("Dentist", "Call")]
+    col_width = a.locator(".tg-col").evaluate("e => e.offsetWidth")
+    assert all(w < col_width * 0.6 for w in widths), (widths, col_width)
+    step("create events; overlapping ones sit side by side")
+
+    # Tap on the empty 14:00 slot.
+    a.locator(".tg-col").click(position={"x": 30, "y": 14 * HOUR_PX + 10})
+    expect(a.locator("[name=start_time]")).to_have_value("14:00")
+    a.fill("[name=title]", "Gym")
+    a.click("#editor button[type=submit]")
+    expect(a.locator(".tg-event", has_text="Gym")).to_be_visible()
+    step("tapping an empty slot starts a new event at that hour")
+
+    wait_synced(a)
+    assert server_titles(p, phone) == ["Call", "Dentist", "Gym"], server_titles(p, phone)
+    step("events reach the server")
+
+    # ---- Offline ----
+    phone.set_offline(True)
+    a.locator(".tg-event", has_text="Dentist").click()
+    a.fill("[name=title]", "Dentist (moved)")
+    a.fill("[name=start_time]", "15:00")  # end follows, keeping the 1h duration
+    expect(a.locator("[name=end_time]")).to_have_value("16:00")
+    a.click("#editor button[type=submit]")
+    new_event(a, "Holiday", TODAY, TODAY + dt.timedelta(days=2), all_day=True)
+    expect(a.locator("#sync-status")).to_contain_text("Offline")
+    expect(a.locator("#sync-status")).to_contain_text("2 to sync")
+    step("offline: edit and create; status shows 2 changes waiting")
+
+    a.reload()
+    expect(a.locator("#app")).to_be_visible()
+    expect(a.locator(".tg-event", has_text="Dentist (moved)")).to_be_visible()
+    expect(a.locator(".tg-allday .chip", has_text="Holiday")).to_be_visible()
+    step("offline: the app reopens from the cache with the offline changes")
+
+    phone.set_offline(False)
+    a.evaluate("dispatchEvent(new Event('online'))")  # what the browser fires on reconnect
+    wait_synced(a)
+    assert server_titles(p, phone) == ["Call", "Dentist (moved)", "Gym", "Holiday"], server_titles(p, phone)
+    step("back online: changes sync automatically")
+
+    # ---- Device B: a laptop with the same account ----
+    laptop = browser.new_context(viewport={"width": 1280, "height": 900})
+    b = laptop.new_page()
+    watch(b, "laptop")
+    login(b)
+    b.click("[data-view=week]")
+    expect(b.locator(".tg-event", has_text="Dentist (moved)")).to_be_visible()
+    expect(b.locator(".tg-allday .chip", has_text="Holiday").first).to_be_visible()
+    step("second device sees everything")
+
+    b.locator(".tg-event", has_text="Gym").click()
+    b.once("dialog", lambda d: d.accept())  # "Delete ...?" confirmation
+    b.click("#delete-event")
+    expect(b.locator(".tg-event", has_text="Gym")).to_have_count(0)
+    wait_synced(b)
+    a.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # phone app reopened
+    expect(a.locator(".tg-event", has_text="Gym")).to_have_count(0)
+    step("deleting on one device removes it on the other")
+
+    # ---- Navigation ----
+    a.click("[data-view=month]")
+    expect(a.locator(".month")).to_be_visible()
+    title = a.text_content("#title")
+    a.click("#next")
+    expect(a.locator("#title")).not_to_have_text(title)
+    a.click("#today")
+    expect(a.locator("#title")).to_have_text(title)
+    expect(a.locator(".month-cell.today")).to_have_count(1)
+    expect(a.locator(".month-cell.today .chip", has_text="Holiday")).to_be_visible()
+    a.locator(".month-cell.today").click(position={"x": 3, "y": 3})  # not on an event chip
+    expect(a).to_have_url(f"{BASE}/#day/{TODAY}")
+    step("month view, next/today buttons, tap a day to open it")
+
+    # ---- Logout ----
+    b.click("#menu-button")
+    b.click("#logout")
+    expect(b.locator("#login-view")).to_be_visible()
+    b.reload()
+    expect(b.locator("#login-view")).to_be_visible()
+    stored = b.evaluate("""() => new Promise(r => {
+        const q = indexedDB.open('calendar'); q.onsuccess = () => {
+          const t = q.result.transaction('events'); const c = t.objectStore('events').count();
+          c.onsuccess = () => r(c.result); };
+      })""")
+    assert stored == 0, stored
+    step("logout clears the device's local copy")
+
+    browser.close()
+
+# The "am I logged in?" check before logging in, and sync attempts while offline.
+expected = ("401", "Unauthorized", "ERR_INTERNET_DISCONNECTED", "NetworkError")
+unexpected = [m for m in problems if not any(x in m for x in expected)]
+if unexpected:
+    print("\nUnexpected browser problems:\n  " + "\n  ".join(unexpected))
+    sys.exit(1)
+print("\nAll calendar checks passed.")

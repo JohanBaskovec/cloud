@@ -5,7 +5,9 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{AppState, auth::AuthUser, error::AppError};
+use common::{AppError, AuthUser};
+
+use crate::AppState;
 
 #[derive(Serialize, sqlx::FromRow)]
 pub struct Todo {

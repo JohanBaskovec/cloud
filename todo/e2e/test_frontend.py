@@ -113,7 +113,7 @@ with sync_playwright() as p:
     expect(page.locator("#todos li.done span")).to_have_text("Buy milk")
     step("after reload: still logged in, changes persisted, done todos sorted last")
 
-    cookie = next(c for c in ctx.cookies() if c["name"] == "todo_session")
+    cookie = next(c for c in ctx.cookies() if c["name"] == "session")
     assert cookie["httpOnly"] and cookie["secure"] and cookie["sameSite"] == "Lax", cookie
     assert page.evaluate("document.cookie") == ""
     step("session cookie is HttpOnly + Secure + SameSite=Lax, invisible to JS")

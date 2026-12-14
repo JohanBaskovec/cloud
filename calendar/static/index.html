@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2563eb">
+  <title>Calendar</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div id="login-view" hidden>
+    <form id="login-form" class="card" novalidate>
+      <h1>Calendar</h1>
+      <label>Username <input name="username" autocomplete="username" autocapitalize="none"></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+      <div class="row">
+        <button type="submit" data-action="login">Log in</button>
+        <button type="submit" data-action="register" class="secondary">Create account</button>
+      </div>
+      <p class="hint">Same account as the todo app.</p>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </div>
+
+  <div id="app" hidden>
+    <header class="toolbar">
+      <button id="prev" class="icon" aria-label="Previous">‹</button>
+      <button id="next" class="icon" aria-label="Next">›</button>
+      <h1 id="title"></h1>
+      <span id="sync-status" role="status"></span>
+      <button id="today" class="secondary small">Today</button>
+      <button id="menu-button" class="icon" aria-label="Menu">⋮</button>
+    </header>
+    <nav class="view-switch">
+      <button data-view="month">Month</button>
+      <button data-view="week">Week</button>
+      <button data-view="day">Day</button>
+    </nav>
+    <main id="view"></main>
+    <button id="add" class="fab" aria-label="New event">+</button>
+  </div>
+
+  <dialog id="editor">
+    <form id="editor-form" novalidate>
+      <h2 id="editor-title">New event</h2>
+      <input name="title" placeholder="Title" maxlength="500" autocomplete="off">
+      <label class="check"><input type="checkbox" name="all_day"> All day</label>
+      <div class="when">
+        <span>Starts</span>
+        <input type="date" name="start_date" aria-label="Start date">
+        <input type="time" name="start_time" class="time" aria-label="Start time">
+        <span>Ends</span>
+        <input type="date" name="end_date" aria-label="End date">
+        <input type="time" name="end_time" class="time" aria-label="End time">
+      </div>
+      <label>Reminder <select name="reminder"></select></label>
+      <textarea name="notes" rows="3" placeholder="Notes" maxlength="10000"></textarea>
+      <p id="editor-error" class="error" role="alert"></p>
+      <div class="row">
+        <button type="button" id="delete-event" class="danger">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" id="cancel-event" class="secondary">Cancel</button>
+        <button type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="menu">
+    <p>Logged in as <strong id="menu-user"></strong></p>
+    <p class="row"><span id="menu-sync" class="spacer"></span><button id="sync-now" class="secondary small">Sync now</button></p>
+    <h2>Reminders</h2>
+    <p id="notif-status"></p>
+    <p class="row">
+      <button id="notif-enable">Turn on notifications</button>
+      <button id="notif-test" class="secondary">Send a test</button>
+    </p>
+    <h2>App</h2>
+    <p id="install-hint" class="hint"></p>
+    <p class="row">
+      <button id="install" hidden>Install app</button>
+      <button id="logout" class="secondary">Log out</button>
+      <span class="spacer"></span>
+      <button id="menu-close" class="secondary">Close</button>
+    </p>
+  </dialog>
+
+  <p id="toast" role="status"></p>
+</body>
+</html>
