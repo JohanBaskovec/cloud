@@ -9,7 +9,8 @@ Axum app.
 
 Every page also exists as plain HTML, for visitors without JavaScript, search
 engines and link previews: `/en/`, `/en/help`, `/en/resume`, `/en/contact`,
-`/en/projects`, and `/fr/`, `/fr/aide`, `/fr/cv`, `/fr/contact`, `/fr/projets`
+`/en/projects`, `/en/legal`, `/en/privacy`, and `/fr/`, `/fr/aide`, `/fr/cv`,
+`/fr/contact`, `/fr/projets`, `/fr/mentions_legales`, `/fr/confidentialite`
 (`/` and `/cv` use the browser's language). Links are real links, the prompt is
 a form (`/run?cmd=whoami`), and the contact form posts normally. With
 JavaScript, the terminal replaces the HTML and plays the animation.
@@ -43,6 +44,8 @@ Every message is saved in the `messages` table first, then e-mailed. If sending
 fails (or e-mail isn't set up yet), it is retried later with growing delays
 (up to every 6 hours), so nothing is lost. Visitor IPs are kept 30 days for
 rate limiting (5 messages per hour per IP, 100 per day in total), then erased.
+Sent messages are deleted from the database after 12 months (the e-mail stays in
+the mailbox), as the `privacy` page says: update it if this changes.
 
     sqlite3 /var/lib/site/site.db "SELECT created_at, name, email, sent_at, last_error FROM messages ORDER BY id DESC LIMIT 10"
 

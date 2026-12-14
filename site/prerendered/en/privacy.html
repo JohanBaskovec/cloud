@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
+  <title>Privacy - Johan Baskovec</title>
+  <meta name="description" content="Johan Baskovec, full-stack developer with 6 years of experience (TypeScript, React, Go, Python, Java). Resume, projects and contact, in a terminal.">
+  <link rel="canonical" href="https://johanbaskovec.fr/en/privacy">
+  <link rel="alternate" hreflang="en" href="https://johanbaskovec.fr/en/privacy">
+  <link rel="alternate" hreflang="fr" href="https://johanbaskovec.fr/fr/confidentialite">
+  <link rel="alternate" hreflang="x-default" href="https://johanbaskovec.fr/en/privacy">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="johanbaskovec.fr">
+  <meta property="og:title" content="Privacy - Johan Baskovec">
+  <meta property="og:description" content="Johan Baskovec, full-stack developer with 6 years of experience (TypeScript, React, Go, Python, Java). Resume, projects and contact, in a terminal.">
+  <meta property="og:url" content="https://johanbaskovec.fr/en/privacy">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image" content="https://johanbaskovec.fr/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/js.js"></script>
+  <script type="module" src="/commands.js"></script>
+</head>
+<body>
+  <main id="screen">
+    <div id="output" role="log" aria-live="polite"><div class="line echo"><span class="ps1"><span class="userhost">user@johanbaskovec.fr</span>:<span class="path">~</span>$ </span>privacy</div><div class="line"><strong>== PRIVACY ==</strong></div><div class="line">In short: no cookies, no tracking, no ads, no analytics. I only keep what you send me with the contact form, to answer you.</div><div class="line">&nbsp;</div><div class="line"><strong>Who is responsible</strong></div><div class="line indent-2">Johan Baskovec, <a href="mailto:contact@johanbaskovec.fr" class="ext">contact@johanbaskovec.fr</a></div><div class="line">&nbsp;</div><div class="line"><strong>Contact form</strong></div><div class="line indent-2 bullet">- What: your name, e-mail address and message, the page's language, and your IP address.</div><div class="line indent-2 bullet">- Why: to answer you (your request), and to stop spam and abuse (legitimate interest).</div><div class="line indent-2 bullet">- How: stored on this server, then e-mailed to me through OVH (France).</div><div class="line indent-2 bullet">- How long: the IP address is erased after 30 days, the server's copy of the message after 12 months. The e-mail stays in my mailbox as long as our conversation needs it.</div><div class="line">&nbsp;</div><div class="line"><strong>Visiting the site</strong></div><div class="line indent-2 bullet">- Like every web server, this one sees your IP address and browser with each page. Its logs (IP address, page, date, browser) are kept 14 days, for security, then deleted.</div><div class="line indent-2 bullet">- Cloudflare carries all the traffic to this site, to protect it and make it faster, and processes your IP address for that. Cloudflare is certified under the EU-U.S. Data Privacy Framework: <a href="https://www.cloudflare.com/privacypolicy/" class="ext" target="_blank" rel="noopener noreferrer">Cloudflare's privacy policy</a>.</div><div class="line indent-2 bullet">- The server is hosted by Contabo, in the European Union.</div><div class="line">&nbsp;</div><div class="line"><strong>In your browser</strong></div><div class="line indent-2">This site sets no cookies. It only saves in your browser (local storage) your language, the time of your last visit (for the "Last login" line) and the commands typed in this tab. None of it is sent to me; clearing this site's data in your browser removes it. (If Cloudflare ever needs to check that a visitor isn't a robot, it may set its own security cookie.)</div><div class="line">&nbsp;</div><div class="line"><strong>Your rights</strong></div><div class="line indent-2">You can ask to see, correct or delete your data, or object to its use: write to <a href="mailto:contact@johanbaskovec.fr" class="ext">contact@johanbaskovec.fr</a>. You can also complain to the CNIL, the French data protection authority (<a href="https://www.cnil.fr" class="ext" target="_blank" rel="noopener noreferrer">cnil.fr</a>).</div><div class="line">&nbsp;</div><div class="line"><strong>Nothing else</strong></div><div class="line indent-2">No data is sold or used for advertising. No automated decisions are made about you.</div><!--end--></div>
+    <!-- Without JavaScript, the prompt is a plain form: the server runs the command. -->
+    <form id="prompt" action="/run" method="get">
+      <span id="ps1-remote" class="ps1"><span class="userhost">user@johanbaskovec.fr</span>:<span class="path">~</span>$ </span><span id="ps1-local" class="ps1" hidden=""><span class="userhost local">you@home</span>:<span class="path">~</span>$ </span><span id="before"></span><span id="cursor" class="blink">&nbsp;</span><span id="after"></span>
+      <input id="input" name="cmd" aria-label="Command" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send">
+      <input id="prompt-lang" type="hidden" name="lang" value="en">
+    </form>
+  </main>
+  <footer id="tmux" aria-hidden="true">
+    <span>[0] <span id="tmux-window">0:bash*</span></span>
+    <span id="tmux-clock">"johanbaskovec.fr"</span>
+  </footer>
+
+
+
+
+
+</body></html>

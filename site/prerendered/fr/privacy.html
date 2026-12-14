@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="fr"><head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
+  <title>Confidentialité - Johan Baskovec</title>
+  <meta name="description" content="Johan Baskovec, développeur full-stack, 6 ans d'expérience (TypeScript, React, Go, Python, Java). CV, projets et contact, dans un terminal.">
+  <link rel="canonical" href="https://johanbaskovec.fr/fr/confidentialite">
+  <link rel="alternate" hreflang="en" href="https://johanbaskovec.fr/en/privacy">
+  <link rel="alternate" hreflang="fr" href="https://johanbaskovec.fr/fr/confidentialite">
+  <link rel="alternate" hreflang="x-default" href="https://johanbaskovec.fr/en/privacy">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="johanbaskovec.fr">
+  <meta property="og:title" content="Confidentialité - Johan Baskovec">
+  <meta property="og:description" content="Johan Baskovec, développeur full-stack, 6 ans d'expérience (TypeScript, React, Go, Python, Java). CV, projets et contact, dans un terminal.">
+  <meta property="og:url" content="https://johanbaskovec.fr/fr/confidentialite">
+  <meta property="og:locale" content="fr_FR">
+  <meta property="og:image" content="https://johanbaskovec.fr/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/js.js"></script>
+  <script type="module" src="/commands.js"></script>
+</head>
+<body>
+  <main id="screen">
+    <div id="output" role="log" aria-live="polite"><div class="line echo"><span class="ps1"><span class="userhost">user@johanbaskovec.fr</span>:<span class="path">~</span>$ </span>confidentialite</div><div class="line"><strong>== CONFIDENTIALITÉ ==</strong></div><div class="line">En bref&nbsp;: pas de cookies, pas de pistage, pas de publicité, pas de statistiques. Je ne garde que ce que vous m'envoyez avec le formulaire de contact, pour vous répondre.</div><div class="line">&nbsp;</div><div class="line"><strong>Responsable</strong></div><div class="line indent-2">Johan Baskovec, <a href="mailto:contact@johanbaskovec.fr" class="ext">contact@johanbaskovec.fr</a></div><div class="line">&nbsp;</div><div class="line"><strong>Formulaire de contact</strong></div><div class="line indent-2 bullet">- Quoi&nbsp;: votre nom, votre adresse e-mail, votre message, la langue de la page et votre adresse IP.</div><div class="line indent-2 bullet">- Pourquoi&nbsp;: vous répondre (à votre demande), et empêcher le spam et les abus (intérêt légitime).</div><div class="line indent-2 bullet">- Comment&nbsp;: enregistré sur ce serveur, puis envoyé par e-mail via OVH (France).</div><div class="line indent-2 bullet">- Combien de temps&nbsp;: l'adresse IP est effacée après 30 jours, la copie du message sur le serveur après 12 mois. L'e-mail reste dans ma boîte aux lettres le temps nécessaire à notre échange.</div><div class="line">&nbsp;</div><div class="line"><strong>Visite du site</strong></div><div class="line indent-2 bullet">- Comme tout serveur web, celui-ci voit votre adresse IP et votre navigateur à chaque page. Ses journaux (adresse IP, page, date, navigateur) sont gardés 14 jours, pour la sécurité, puis effacés.</div><div class="line indent-2 bullet">- Cloudflare transporte tout le trafic du site, pour le protéger et l'accélérer, et traite votre adresse IP pour cela. Cloudflare est certifié selon le Data Privacy Framework UE-États-Unis&nbsp;: <a href="https://www.cloudflare.com/fr-fr/privacypolicy/" class="ext" target="_blank" rel="noopener noreferrer">politique de confidentialité de Cloudflare</a>.</div><div class="line indent-2 bullet">- Le serveur est hébergé par Contabo, dans l'Union européenne.</div><div class="line">&nbsp;</div><div class="line"><strong>Dans votre navigateur</strong></div><div class="line indent-2">Ce site ne dépose aucun cookie. Il enregistre seulement dans votre navigateur (stockage local) votre langue, l'heure de votre dernière visite (pour la ligne «&nbsp;Last login&nbsp;») et les commandes tapées dans cet onglet. Rien de tout cela ne m'est envoyé&nbsp;; effacer les données de ce site dans votre navigateur le supprime. (Si Cloudflare doit vérifier qu'un visiteur n'est pas un robot, il peut déposer son propre cookie de sécurité.)</div><div class="line">&nbsp;</div><div class="line"><strong>Vos droits</strong></div><div class="line indent-2">Vous pouvez demander à consulter, corriger ou effacer vos données, ou vous opposer à leur utilisation&nbsp;: écrivez à <a href="mailto:contact@johanbaskovec.fr" class="ext">contact@johanbaskovec.fr</a>. Vous pouvez aussi adresser une réclamation à la CNIL (<a href="https://www.cnil.fr" class="ext" target="_blank" rel="noopener noreferrer">cnil.fr</a>).</div><div class="line">&nbsp;</div><div class="line"><strong>Rien d'autre</strong></div><div class="line indent-2">Aucune donnée n'est vendue ni utilisée pour de la publicité. Aucune décision automatisée n'est prise à votre sujet.</div><!--end--></div>
+    <!-- Without JavaScript, the prompt is a plain form: the server runs the command. -->
+    <form id="prompt" action="/run" method="get">
+      <span id="ps1-remote" class="ps1"><span class="userhost">user@johanbaskovec.fr</span>:<span class="path">~</span>$ </span><span id="ps1-local" class="ps1" hidden=""><span class="userhost local">you@home</span>:<span class="path">~</span>$ </span><span id="before"></span><span id="cursor" class="blink">&nbsp;</span><span id="after"></span>
+      <input id="input" name="cmd" aria-label="Command" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send">
+      <input id="prompt-lang" type="hidden" name="lang" value="fr">
+    </form>
+  </main>
+  <footer id="tmux" aria-hidden="true">
+    <span>[0] <span id="tmux-window">0:bash*</span></span>
+    <span id="tmux-clock">"johanbaskovec.fr"</span>
+  </footer>
+
+
+
+
+</body></html>

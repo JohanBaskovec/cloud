@@ -27,7 +27,7 @@
 </head>
 <body>
   <main id="screen">
-    <div id="output" role="log" aria-live="polite"><div class="line echo"><span class="ps1"><span class="userhost">user@johanbaskovec.fr</span>:<span class="path">~</span>$ </span>help</div><div class="line">Available commands:</div><div class="line indent-2 cols"><span class="col1"><a href="/en/help" class="cmd" data-cmd="help">help</a></span><span class="col2">show this list</span></div><div class="line indent-2 cols"><span class="col1"><a href="/en/resume" class="cmd" data-cmd="resume">resume</a></span><span class="col2">my resume</span></div><div class="line indent-2 cols"><span class="col1"><a href="/en/contact" class="cmd" data-cmd="contact">contact</a></span><span class="col2">e-mail and contact form</span></div><div class="line indent-2 cols"><span class="col1"><a href="/fr/aide" class="cmd" data-cmd="change_language">change_language</a></span><span class="col2">passer en français</span></div><div class="line indent-2 cols"><span class="col1"><a href="/en/projects" class="cmd" data-cmd="projects">projects</a></span><span class="col2">(SOON)</span></div><div class="line">&nbsp;</div><div class="line">Type a command, or click on it. Tab completes, Up/Down browse the history.</div><!--end--></div>
+    <div id="output" role="log" aria-live="polite"><div class="line echo"><span class="ps1"><span class="userhost">user@johanbaskovec.fr</span>:<span class="path">~</span>$ </span>help</div><div class="line">Available commands:</div><div class="line indent-2 cols"><span class="col1"><a href="/en/help" class="cmd" data-cmd="help">help</a></span><span class="col2">show this list</span></div><div class="line indent-2 cols"><span class="col1"><a href="/en/resume" class="cmd" data-cmd="resume">resume</a></span><span class="col2">my resume</span></div><div class="line indent-2 cols"><span class="col1"><a href="/en/contact" class="cmd" data-cmd="contact">contact</a></span><span class="col2">e-mail and contact form</span></div><div class="line indent-2 cols"><span class="col1"><a href="/fr/aide" class="cmd" data-cmd="change_language">change_language</a></span><span class="col2">passer en français</span></div><div class="line indent-2 cols"><span class="col1"><a href="/en/projects" class="cmd" data-cmd="projects">projects</a></span><span class="col2">(SOON)</span></div><div class="line">&nbsp;</div><div class="line">Type a command, or click on it. Tab completes, Up/Down browse the history.</div><div class="line dim">No cookies, no tracking: see <a href="/en/privacy" class="cmd" data-cmd="privacy">privacy</a> and <a href="/en/legal" class="cmd" data-cmd="legal">legal</a>.</div><!--end--></div>
     <!-- Without JavaScript, the prompt is a plain form: the server runs the command. -->
     <form id="prompt" action="/run" method="get">
       <span id="ps1-remote" class="ps1"><span class="userhost">user@johanbaskovec.fr</span>:<span class="path">~</span>$ </span><span id="ps1-local" class="ps1" hidden=""><span class="userhost local">you@home</span>:<span class="path">~</span>$ </span><span id="before"></span><span id="cursor" class="blink">&nbsp;</span><span id="after"></span>
@@ -39,6 +39,7 @@
     <span>[0] <span id="tmux-window">0:bash*</span></span>
     <span id="tmux-clock">"johanbaskovec.fr"</span>
   </footer>
+
 
 
 

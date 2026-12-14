@@ -29,7 +29,8 @@ BASE = f"http://127.0.0.1:{PORT}"
 INFO = {"kernel": "%KERNEL%", "version": "%VERSION%", "machine": "%MACHINE%", "distro": "%DISTRO%", "ip": "127.0.0.1"}
 
 ROUTES = {"help": {"en": "help", "fr": "aide"}, "resume": {"en": "resume", "fr": "cv"},
-          "contact": {"en": "contact", "fr": "contact"}, "projects": {"en": "projects", "fr": "projets"}}
+          "contact": {"en": "contact", "fr": "contact"}, "projects": {"en": "projects", "fr": "projets"},
+          "legal": {"en": "legal", "fr": "mentions_legales"}, "privacy": {"en": "privacy", "fr": "confidentialite"}}
 
 # Simple commands for /run (the prompt without JavaScript). Not here: the
 # pages above, and what the server handles itself (echo, date, clear...).
@@ -161,7 +162,7 @@ def main():
                 rendered(page, f"{BASE}/{lang}/?prerender")
                 pieces = page.evaluate(PIECES, COMMANDS)
 
-                for route in ["help", "resume", "projects"]:
+                for route in ["help", "resume", "projects", "legal", "privacy"]:
                     rendered(page, f"{BASE}/{lang}/{ROUTES[route][lang]}?prerender")
                     pages[route] = page.evaluate(FINISH, route)
 

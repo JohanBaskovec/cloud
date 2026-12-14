@@ -232,6 +232,8 @@ try:
         assert page.locator("#output a[href^='javascript']").count() == 0
         step("typed text is shown as text, never as HTML or links")
 
+        run(page, "legal")
+        expect(out).to_contain_text("Contabo GmbH")
         run(page, "changer_langue")
         expect(out).to_contain_text("Langue : français.")
         assert page.evaluate("document.documentElement.lang") == "fr"
@@ -382,8 +384,21 @@ try:
         assert "Développeur full-stack, Mindance" in french.text() and french.headers["vary"] == "Accept-Language"
         step("addresses: /fr/help -> /fr/aide, 404 for unknown pages, /cv in the browser's language")
 
+        n.goto(BASE + "/en/")
+        n.locator("a.cmd[data-cmd='privacy']").click()
+        expect(n).to_have_url(BASE + "/en/privacy")
+        expect(out).to_contain_text("no cookies, no tracking")
+        n.goto(BASE + "/fr/mentions_legales")
+        expect(out).to_contain_text("Contabo GmbH, Welfenstraße 22")
+        expect(n).to_have_title("Mentions légales - Johan Baskovec")
+        step("legal notice and privacy pages, linked under the menu")
+
+        # A message sent more than 12 months ago: deleted when the mailer next runs.
+        subprocess.run(["sqlite3", f"{tmp}/site.db", "INSERT INTO messages (name, email, message, lang, sent_at) "
+                        "VALUES ('Old', 'old@example.com', 'old', 'en', '2020-01-01T00:00:00Z')"], check=True)
         n.goto(BASE + "/en/contact")
         expect(n.locator("form.contact .js-only").first).to_be_hidden()
+        expect(n.locator("form.contact a.ext[href$='/en/privacy']")).to_be_visible()
         n.fill("form.contact [name=name]", "No Script")
         n.fill("form.contact [name=email]", "not-an-address")
         n.fill("form.contact [name=message]", "Sent <without> JavaScript & co")
@@ -399,7 +414,10 @@ try:
             time.sleep(0.2)
         mail = next((m for m in mails if "Sent <without> JavaScript & co" in m["data"]), None)
         assert mail and "Reply-To: \"No Script\" <noscript@example.com>" in mail["data"], mail
-        step("no JavaScript: the contact form keeps the text after an error, and sends")
+        old = subprocess.run(["sqlite3", f"{tmp}/site.db", "SELECT count(*) FROM messages WHERE name = 'Old'"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        assert old == "0", "messages sent more than 12 months ago should be deleted"
+        step("no JavaScript: the contact form keeps the text after an error, and sends; old messages deleted")
 
         m = nojs.new_page()
         watch(m, "no-js phone")

@@ -16,6 +16,8 @@ const ROUTES = {
   resume: { en: "resume", fr: "cv" },
   contact: { en: "contact", fr: "contact" },
   projects: { en: "projects", fr: "projets" },
+  legal: { en: "legal", fr: "mentions_legales" },
+  privacy: { en: "privacy", fr: "confidentialite" },
 };
 const other = (l) => (l === "en" ? "fr" : "en");
 const pathFor = (route, l) => `/${l}/${route ? ROUTES[route][l] : ""}`;
@@ -69,7 +71,8 @@ function setRoute(value) {
 function linkFor(cmd) {
   const command = find(cmd);
   if (command?.menu === "change_language") return pathFor(route, other(lang));
-  if (command?.menu in ROUTES) return pathFor(command.menu, lang);
+  const page = command?.route ?? command?.menu;
+  if (page in ROUTES) return pathFor(page, lang);
   return `/run?cmd=${encodeURIComponent(cmd)}&lang=${lang}`;
 }
 
@@ -82,6 +85,9 @@ const COMMANDS = [
   { names: ["contact"], menu: "contact", run: contact },
   { names: ["change_language", "changer_langue"], menu: "change_language", run: changeLanguage },
   { names: ["projects", "projets"], menu: "projects", run: projects },
+  // Not in the list, but with their own page (linked under the list).
+  { names: ["legal", "mentions_legales", "mentions", "mentions-legales"], route: "legal", run: () => page("legal") },
+  { names: ["privacy", "confidentialite", "confidentialité", "rgpd", "gdpr"], route: "privacy", run: () => page("privacy") },
   // Not in the list.
   { names: ["?", "h", "man"], run: help },
   { names: ["language", "langue", "lang"], run: changeLanguage },
@@ -170,6 +176,12 @@ async function help({ asCommand = true } = {}) {
   }
   lines.push("", t().hint);
   await term.print(lines, { delay: 60 });
+  await term.print(t().footer, { className: "dim" });
+}
+
+async function page(name) {
+  setRoute(name);
+  await term.print(t()[name], { delay: 15 });
 }
 
 async function resume() {
@@ -289,7 +301,9 @@ async function contact() {
   buttons.append(send, " ", cancel);
   const status = document.createElement("div");
   status.className = "status";
-  form.append(buttons, line(f.help, "dim js-only"), line(rule(""), "rule"), status);
+  const privacy = line("", "dim");
+  privacy.replaceChildren(...term.parse(f.privacy));
+  form.append(buttons, line(f.help, "dim js-only"), privacy, line(rule(""), "rule"), status);
   term.show(form);
   form.elements.name.focus({ preventScroll: true });
 

@@ -115,7 +115,7 @@ pub fn spawn(db: SqlitePool, mailer: Option<Mailer>, queue: Arc<Notify>) {
             None => tracing::warn!("mailer: e-mail not configured, contact messages are only stored"),
         }
         loop {
-            if let Err(e) = forget_old_ips(&db).await {
+            if let Err(e) = forget_old_data(&db).await {
                 tracing::error!("mailer: {e}");
             }
             if let Some(mailer) = &mailer
@@ -163,13 +163,25 @@ async fn send_due(db: &SqlitePool, mailer: &Mailer) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-/// IP addresses are only needed for rate limiting.
-async fn forget_old_ips(db: &SqlitePool) -> Result<(), sqlx::Error> {
+/// What the privacy page promises: IP addresses (only needed for rate
+/// limiting) are erased after 30 days, and sent messages after 12 months (the
+/// e-mail stays in the mailbox).
+async fn forget_old_data(db: &SqlitePool) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE messages SET ip = NULL
          WHERE ip IS NOT NULL AND created_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-30 days')",
     )
     .execute(db)
     .await?;
+    let deleted = sqlx::query(
+        "DELETE FROM messages
+         WHERE sent_at IS NOT NULL AND sent_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-12 months')",
+    )
+    .execute(db)
+    .await?
+    .rows_affected();
+    if deleted > 0 {
+        tracing::info!("mailer: deleted {deleted} message(s) sent more than 12 months ago");
+    }
     Ok(())
 }

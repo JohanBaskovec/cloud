@@ -4,8 +4,9 @@
 //! text lives in one place: static/text.js. With JavaScript, the terminal
 //! replaces the page's HTML version and plays the animation as usual.
 //!
-//! Addresses: /en/, /en/help, /en/resume, /en/contact, /en/projects and the
-//! French /fr/, /fr/aide, /fr/cv, /fr/contact, /fr/projets. Without a
+//! Addresses: /en/, /en/help, /en/resume, /en/contact, /en/projects,
+//! /en/legal, /en/privacy and the French /fr/, /fr/aide, /fr/cv, /fr/contact,
+//! /fr/projets, /fr/mentions_legales, /fr/confidentialite. Without a
 //! language (/, /cv...), the browser's preferred language is used. The prompt
 //! is a form that sends the command to /run.
 
@@ -72,8 +73,14 @@ impl Lang {
 }
 
 /// The pages with their own address: (route, English name, French name).
-const ROUTES: [(&str, &str, &str); 4] =
-    [("help", "help", "aide"), ("resume", "resume", "cv"), ("contact", "contact", "contact"), ("projects", "projects", "projets")];
+const ROUTES: [(&str, &str, &str); 6] = [
+    ("help", "help", "aide"),
+    ("resume", "resume", "cv"),
+    ("contact", "contact", "contact"),
+    ("projects", "projects", "projets"),
+    ("legal", "legal", "mentions_legales"),
+    ("privacy", "privacy", "confidentialite"),
+];
 
 fn route_of(name: &str) -> Option<&'static str> {
     ROUTES.iter().find(|(_, en, fr)| name == *en || name == *fr).map(|(route, _, _)| *route)
@@ -126,6 +133,8 @@ macro_rules! site {
             ("contact", page(include_str!(concat!("../prerendered/", $lang, "/contact.html")))),
             ("contact_sent", page(include_str!(concat!("../prerendered/", $lang, "/contact_sent.html")))),
             ("projects", page(include_str!(concat!("../prerendered/", $lang, "/projects.html")))),
+            ("legal", page(include_str!(concat!("../prerendered/", $lang, "/legal.html")))),
+            ("privacy", page(include_str!(concat!("../prerendered/", $lang, "/privacy.html")))),
             ("blank", page(include_str!(concat!("../prerendered/", $lang, "/blank.html")))),
         ]);
         let pieces = include_str!(concat!("../prerendered/", $lang, "/pieces.json"));
