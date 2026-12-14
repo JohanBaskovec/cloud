@@ -20,7 +20,7 @@ setLanguage(lang);
 const COMMANDS = [
   // Shown in the list, in this order.
   { names: ["help", "aide"], menu: "help", run: help },
-  { names: ["resume", "cv"], menu: "resume", run: () => term.print(t().resume, { delay: 40 }) },
+  { names: ["resume", "cv"], menu: "resume", run: () => term.print(t().resume, { delay: 20 }) },
   { names: ["contact"], menu: "contact", run: contact },
   { names: ["change_language", "changer_langue"], menu: "change_language", run: changeLanguage },
   { names: ["projects", "projets"], menu: "projects", run: projects },

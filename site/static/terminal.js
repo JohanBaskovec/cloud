@@ -98,20 +98,30 @@ export function parse(text) {
   return nodes;
 }
 
-function lineElement(text, className) {
+function lineElement(text, className, plain = false, indent = true) {
   const div = document.createElement("div");
   div.className = className ? `line ${className}` : "line";
+  // Indented lines keep their indent when they wrap (narrow screens), and
+  // "- " bullets hang: wrapped text lines up after the dash.
+  const spaces = indent ? text.match(/^ */)[0].length : 0;
+  if (spaces && spaces < text.length) {
+    const bullet = text.startsWith("- ", spaces) ? 2 : 0;
+    div.style.paddingLeft = `${spaces + bullet}ch`;
+    div.style.textIndent = `-${bullet}ch`;
+    text = text.slice(spaces);
+  }
   if (text === "") div.append(" ");
+  else if (plain) div.append(text);
   else div.append(...parse(text));
   return div;
 }
 
 /// Print lines one by one, as if the machine was thinking a little.
-export async function print(lines, { delay = 45, className = "", into = output, plain = false } = {}) {
+export async function print(lines, { delay = 45, className = "", into = output, plain = false, indent = true } = {}) {
   for (const text of [].concat(lines)) {
     // Mostly quick, sometimes a short hesitation.
     await wait(delay && delay * (0.4 + Math.random()) + (Math.random() < 0.08 ? 160 : 0));
-    into.append(lineElement(text, className, plain));
+    into.append(lineElement(text, className, plain, indent));
     scrollDown();
   }
 }
@@ -185,7 +195,7 @@ export async function printBanner(variants) {
   const variant = fitBanner(element, variants);
   element.dataset.cols = variant.cols;
   banners.push({ element, variants });
-  await print(variant.lines, { delay: 18, into: element });
+  await print(variant.lines, { delay: 18, into: element, plain: true, indent: false });
 }
 
 window.addEventListener("resize", () => {
@@ -194,7 +204,7 @@ window.addEventListener("resize", () => {
     const variant = fitBanner(element, variants);
     if (element.dataset.cols !== String(variant.cols)) {
       element.dataset.cols = variant.cols;
-      element.replaceChildren(...variant.lines.map((l) => lineElement(l)));
+      element.replaceChildren(...variant.lines.map((l) => lineElement(l, "", true, false)));
     }
   }
   banners = banners.filter((b) => b.element.isConnected);

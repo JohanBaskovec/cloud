@@ -208,6 +208,18 @@ try:
         expect(out.locator(".line", has_text="user@johanbaskovec.fr:~$ resume")).to_have_count(1)
         step("clicking a command types it and runs it")
 
+        expect(out).to_contain_text("Full-stack developer, Mindance")
+        bullet = out.locator(".line", has_text="Built a cross-platform chat").last
+        assert bullet.evaluate("e => [e.style.paddingLeft, e.style.textIndent]") == ["4ch", "-2ch"]
+        pdf_link = out.locator("a.ext[href$='/cv_johan_baskovec_en.pdf']").last
+        expect(pdf_link).to_be_visible()
+        for lang in ["en", "fr"]:
+            r = page.request.get(f"{BASE}/cv_johan_baskovec_{lang}.pdf")
+            assert r.status == 200 and r.headers["content-type"] == "application/pdf", (r.status, r.headers)
+            body = r.body()
+            assert body.startswith(b"%PDF"), f"{lang}: not a PDF"
+        step("resume: full content, bullets wrap neatly, public PDFs (no phone number)")
+
         run(page, "echo <img src=x onerror=window.pwned=1> [[contact]] <<javascript:alert(1)|x>>")
         expect(out).to_contain_text("<img src=x onerror=window.pwned=1> [[contact]]")
         assert page.locator("#output img").count() == 0 and page.evaluate("window.pwned") is None
@@ -317,6 +329,8 @@ try:
         shot(m, "4-phone")
         m.locator("a.cmd[data-cmd='cv']").first.tap()
         expect(m.locator("#output")).to_contain_text("Envie de travailler ensemble", timeout=10_000)
+        overflow = m.evaluate("document.querySelector('#screen').scrollWidth - document.querySelector('#screen').clientWidth")
+        assert overflow <= 1, f"horizontal scrolling in the phone resume: {overflow}px"
         shot(m, "5-phone-cv")
         step(f"phone: tmux status bar, French by default, banner fits ({cols} columns), tap a command")
         phone.close()

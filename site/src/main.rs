@@ -101,6 +101,9 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("text.js", JS, include_bytes!("../static/text.js")),
     ("banner.js", JS, include_bytes!("../static/banner.js")),
     ("favicon.svg", "image/svg+xml", include_bytes!("../static/favicon.svg")),
+    // Public CVs (no phone number), built by /root/cv/build.py.
+    ("cv_johan_baskovec_en.pdf", "application/pdf", include_bytes!("../static/cv_johan_baskovec_en.pdf")),
+    ("cv_johan_baskovec_fr.pdf", "application/pdf", include_bytes!("../static/cv_johan_baskovec_fr.pdf")),
 ];
 
 async fn static_asset(uri: Uri) -> Response {
