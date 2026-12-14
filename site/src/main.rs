@@ -2,12 +2,13 @@
 
 mod contact;
 mod mailer;
+mod pages;
 
 use std::sync::{Arc, LazyLock};
 
 use axum::{
     Json, Router,
-    http::{HeaderMap, HeaderValue, Uri, header},
+    http::{HeaderMap, HeaderValue, Method, Uri, header},
     middleware,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -39,7 +40,8 @@ async fn main() -> Result<(), BoxError> {
     let app = Router::new()
         .route("/api/info", get(info))
         .route("/api/contact", post(contact::submit))
-        .fallback(static_asset)
+        .route("/run", get(pages::run))
+        .fallback(static_or_page)
         .layer(middleware::map_response(security_headers))
         .layer(TraceLayer::new_for_http())
         .with_state(AppState { db, mail_queue });
@@ -49,7 +51,7 @@ async fn main() -> Result<(), BoxError> {
 
 /// What `uname` and /etc/os-release say, for the login banner. Read once:
 /// the kernel only changes with a reboot, which restarts the app.
-static SYSTEM: LazyLock<serde_json::Value> = LazyLock::new(|| {
+pub static SYSTEM: LazyLock<serde_json::Value> = LazyLock::new(|| {
     let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default().trim().to_string();
     let distro = read("/etc/os-release")
         .lines()
@@ -81,7 +83,7 @@ async fn security_headers(mut response: Response) -> Response {
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
             "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
-             connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+             connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         ),
     );
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -94,25 +96,28 @@ async fn security_headers(mut response: Response) -> Response {
 const JS: &str = "text/javascript; charset=utf-8";
 
 const ASSETS: &[(&str, &str, &[u8])] = &[
-    ("index.html", "text/html; charset=utf-8", include_bytes!("../static/index.html")),
     ("style.css", "text/css; charset=utf-8", include_bytes!("../static/style.css")),
+    ("js.js", JS, include_bytes!("../static/js.js")),
     ("terminal.js", JS, include_bytes!("../static/terminal.js")),
     ("commands.js", JS, include_bytes!("../static/commands.js")),
     ("text.js", JS, include_bytes!("../static/text.js")),
     ("banner.js", JS, include_bytes!("../static/banner.js")),
     ("favicon.svg", "image/svg+xml", include_bytes!("../static/favicon.svg")),
+    // Link preview image, made by prerender.py.
+    ("og.png", "image/png", include_bytes!("../static/og.png")),
     // Public CVs (no phone number), built by /root/cv/build.py.
     ("cv_johan_baskovec_en.pdf", "application/pdf", include_bytes!("../static/cv_johan_baskovec_en.pdf")),
     ("cv_johan_baskovec_fr.pdf", "application/pdf", include_bytes!("../static/cv_johan_baskovec_fr.pdf")),
 ];
 
-async fn static_asset(uri: Uri) -> Response {
-    let name = match uri.path().trim_start_matches('/') {
-        "" => "index.html",
-        path => path,
-    };
-    match ASSETS.iter().find(|(n, _, _)| *n == name) {
-        Some((_, content_type, body)) => server::static_file(content_type, body),
-        None => AppError::NotFound.into_response(),
+/// Static files, then the pages (see pages.rs).
+async fn static_or_page(method: Method, uri: Uri, headers: HeaderMap) -> Response {
+    let name = uri.path().trim_start_matches('/');
+    if let Some((_, content_type, body)) = ASSETS.iter().find(|(n, _, _)| *n == name) {
+        return server::static_file(content_type, body);
     }
+    if method != Method::GET && method != Method::HEAD {
+        return AppError::NotFound.into_response();
+    }
+    pages::page(&uri, &headers)
 }

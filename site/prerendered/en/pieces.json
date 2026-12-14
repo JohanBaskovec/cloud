@@ -1,0 +1,38 @@
+{
+ "fragments": {
+  "whoami": "<div class=\"line\">user (a very welcome guest)</div>",
+  "ls": "<div class=\"line\"><a href=\"/en/resume\" class=\"cmd\" data-cmd=\"resume\">resume.txt</a>  <a href=\"/en/contact\" class=\"cmd\" data-cmd=\"contact\">contact.txt</a>  <a href=\"/en/projects\" class=\"cmd\" data-cmd=\"projects\">projects/</a></div>",
+  "dir": "<div class=\"line\"><a href=\"/en/resume\" class=\"cmd\" data-cmd=\"resume\">resume.txt</a>  <a href=\"/en/contact\" class=\"cmd\" data-cmd=\"contact\">contact.txt</a>  <a href=\"/en/projects\" class=\"cmd\" data-cmd=\"projects\">projects/</a></div>",
+  "pwd": "<div class=\"line\">/home/user</div>",
+  "uname": "<div class=\"line\">Linux</div>",
+  "uname -a": "<div class=\"line\">Linux johanbaskovec.fr %KERNEL% %VERSION% %MACHINE% GNU/Linux</div>",
+  "sudo": "<div class=\"line\">user is not in the sudoers file. This incident will be reported.</div>",
+  "su": "<div class=\"line\">user is not in the sudoers file. This incident will be reported.</div>",
+  "rm": "<div class=\"line\">rm: Permission denied</div>",
+  "rm -rf /": "<div class=\"line\">Nice try. ;-)</div>",
+  "vim": "<div class=\"line\">vim: a fine choice, but this terminal only has <a href=\"/en/contact\" class=\"cmd\" data-cmd=\"contact\">contact</a> to write things.</div>",
+  "vi": "<div class=\"line\">vi: a fine choice, but this terminal only has <a href=\"/en/contact\" class=\"cmd\" data-cmd=\"contact\">contact</a> to write things.</div>",
+  "nano": "<div class=\"line\">nano: a fine choice, but this terminal only has <a href=\"/en/contact\" class=\"cmd\" data-cmd=\"contact\">contact</a> to write things.</div>",
+  "emacs": "<div class=\"line\">emacs: a fine choice, but this terminal only has <a href=\"/en/contact\" class=\"cmd\" data-cmd=\"contact\">contact</a> to write things.</div>",
+  "ed": "<div class=\"line\">ed: a fine choice, but this terminal only has <a href=\"/en/contact\" class=\"cmd\" data-cmd=\"contact\">contact</a> to write things.</div>",
+  "hello": "<div class=\"line\">Hello! Type <a href=\"/en/help\" class=\"cmd\" data-cmd=\"help\">help</a> to see what I can do.</div>",
+  "hi": "<div class=\"line\">Hello! Type <a href=\"/en/help\" class=\"cmd\" data-cmd=\"help\">help</a> to see what I can do.</div>",
+  "bonjour": "<div class=\"line\">Hello! Type <a href=\"/en/help\" class=\"cmd\" data-cmd=\"help\">help</a> to see what I can do.</div>",
+  "salut": "<div class=\"line\">Hello! Type <a href=\"/en/help\" class=\"cmd\" data-cmd=\"help\">help</a> to see what I can do.</div>",
+  "cat": "<div class=\"line error\">cat: No such file or directory</div>",
+  "less": "<div class=\"line error\">cat: No such file or directory</div>",
+  "more": "<div class=\"line error\">cat: No such file or directory</div>",
+  "exit": "<div class=\"line\">logout</div><div class=\"line\">Connection to johanbaskovec.fr closed.</div><div class=\"line\">&nbsp;</div><div class=\"line\"><a href=\"/run?cmd=reconnect&amp;lang=en\" class=\"cmd\" data-cmd=\"reconnect\">&gt; reconnect</a></div>",
+  "logout": "<div class=\"line\">bash: logout: command not found</div><div class=\"line\"><a href=\"/run?cmd=reconnect&amp;lang=en\" class=\"cmd\" data-cmd=\"reconnect\">&gt; reconnect</a></div>",
+  "quit": "<div class=\"line\">bash: quit: command not found</div><div class=\"line\"><a href=\"/run?cmd=reconnect&amp;lang=en\" class=\"cmd\" data-cmd=\"reconnect\">&gt; reconnect</a></div>"
+ },
+ "contact_errors": {
+  "name": "<div class=\"line error\">error: please enter your name</div>",
+  "email": "<div class=\"line error\">error: please enter a valid e-mail address, so I can answer</div>",
+  "message": "<div class=\"line error\">error: the message is empty</div>",
+  "too_many": "<div class=\"line error\">[FAIL] The message could not be sent: too many messages, please try again later</div><div class=\"line error\">You can try again with <a href=\"/en/contact\" class=\"cmd\" data-cmd=\"contact\">contact</a>, or write to the address above.</div>",
+  "failed": "<div class=\"line error\">[FAIL] The message could not be sent: you seem to be offline</div><div class=\"line error\">You can try again with <a href=\"/en/contact\" class=\"cmd\" data-cmd=\"contact\">contact</a>, or write to the address above.</div>"
+ },
+ "echo": "<div class=\"line echo\"><span class=\"ps1\"><span class=\"userhost\">user@johanbaskovec.fr</span>:<span class=\"path\">~</span>$ </span>XCMDX</div>",
+ "not_found": "<div class=\"line error\">bash: XCMDX: command not found</div><div class=\"line\">Type <a href=\"/en/help\" class=\"cmd\" data-cmd=\"help\">help</a> to see the available commands.</div>"
+}

@@ -210,7 +210,13 @@ try:
 
         expect(out).to_contain_text("Full-stack developer, Mindance")
         bullet = out.locator(".line", has_text="Built a cross-platform chat").last
-        assert bullet.evaluate("e => [e.style.paddingLeft, e.style.textIndent]") == ["4ch", "-2ch"]
+        pad, indent, ch = bullet.evaluate("""e => {
+          const s = getComputedStyle(e), probe = document.createElement("span");
+          probe.textContent = "0".repeat(100); probe.className = "probe"; e.append(probe);
+          const ch = probe.getBoundingClientRect().width / 100; probe.remove();
+          return [parseFloat(s.paddingLeft), parseFloat(s.textIndent), ch];
+        }""")
+        assert abs(pad - 4 * ch) < 1 and abs(indent + 2 * ch) < 1, (pad, indent, ch)
         pdf_link = out.locator("a.ext[href$='/cv_johan_baskovec_en.pdf']").last
         expect(pdf_link).to_be_visible()
         for lang in ["en", "fr"]:
@@ -334,9 +340,97 @@ try:
         shot(m, "5-phone-cv")
         step(f"phone: tmux status bar, French by default, banner fits ({cols} columns), tap a command")
         phone.close()
+
+        # ---- Without JavaScript: the pre-rendered HTML version ----
+        nojs = browser.new_context(java_script_enabled=False, viewport={"width": 1100, "height": 800}, locale="en-US",
+                                   extra_http_headers={"X-Real-IP": "192.0.2.44"})
+        n = nojs.new_page()
+        watch(n, "no-js")
+        n.goto(BASE + "/")
+        out = n.locator("#output")
+        expect(out).to_contain_text(f"Linux johanbaskovec.fr {kernel}")
+        expect(n.locator(".banner .v94")).to_be_visible()
+        expect(n.locator(".banner .v38")).to_be_hidden()
+        expect(n).to_have_title("Johan Baskovec - Full-stack developer")
+        assert n.locator("link[rel=canonical]").get_attribute("href") == "https://johanbaskovec.fr/en/"
+        n.locator("a.cmd[data-cmd='resume']").click()
+        expect(n).to_have_url(BASE + "/en/resume")
+        expect(out).to_contain_text("Full-stack developer, Mindance")
+        expect(n).to_have_title("Resume - Johan Baskovec")
+        step("no JavaScript: same look, links are pages (/en/resume)")
+
+        n.fill("#input", "whoami")
+        n.press("#input", "Enter")
+        expect(out).to_contain_text("a very welcome guest")
+        n.fill("#input", "echo <img src=x onerror=alert(1)> [[contact]]")
+        n.press("#input", "Enter")
+        expect(out).to_contain_text("<img src=x onerror=alert(1)> [[contact]]")
+        assert n.locator("#output img, #output a.cmd").count() == 0
+        n.fill("#input", "helo")
+        n.press("#input", "Enter")
+        expect(out).to_contain_text("bash: helo: command not found")
+        n.fill("#input", "changer_langue")
+        n.press("#input", "Enter")
+        expect(n).to_have_url(BASE + "/fr/")
+        expect(out).to_contain_text("Bienvenue ! Je suis Johan")
+        step("no JavaScript: the prompt still runs commands (whoami, echo, typos, language)")
+
+        n.goto(BASE + "/fr/help")
+        expect(n).to_have_url(BASE + "/fr/aide")
+        assert n.request.get(BASE + "/nope").status == 404
+        french = n.request.get(BASE + "/cv", headers={"Accept-Language": "fr-FR,fr;q=0.9,en;q=0.5"})
+        assert "Développeur full-stack, Mindance" in french.text() and french.headers["vary"] == "Accept-Language"
+        step("addresses: /fr/help -> /fr/aide, 404 for unknown pages, /cv in the browser's language")
+
+        n.goto(BASE + "/en/contact")
+        expect(n.locator("form.contact .js-only").first).to_be_hidden()
+        n.fill("form.contact [name=name]", "No Script")
+        n.fill("form.contact [name=email]", "not-an-address")
+        n.fill("form.contact [name=message]", "Sent <without> JavaScript & co")
+        n.click("form.contact button[type=submit]")
+        expect(out).to_contain_text("valid e-mail address")
+        expect(n.locator("form.contact [name=name]")).to_have_value("No Script")
+        expect(n.locator("form.contact [name=message]")).to_have_value("Sent <without> JavaScript & co")
+        n.fill("form.contact [name=email]", "noscript@example.com")
+        n.click("form.contact button[type=submit]")
+        expect(out).to_contain_text("Message sent")
+        deadline = time.time() + 10
+        while time.time() < deadline and not any("Sent <without> JavaScript & co" in m["data"] for m in mails):
+            time.sleep(0.2)
+        mail = next((m for m in mails if "Sent <without> JavaScript & co" in m["data"]), None)
+        assert mail and "Reply-To: \"No Script\" <noscript@example.com>" in mail["data"], mail
+        step("no JavaScript: the contact form keeps the text after an error, and sends")
+
+        m = nojs.new_page()
+        watch(m, "no-js phone")
+        m.set_viewport_size({"width": 390, "height": 760})
+        m.goto(BASE + "/fr/")
+        expect(m.locator(".banner .v38")).to_be_visible()
+        expect(m.locator(".banner .v94")).to_be_hidden()
+        overflow = m.evaluate("document.querySelector('#screen').scrollWidth - document.querySelector('#screen').clientWidth")
+        assert overflow <= 1, f"horizontal scrolling without JavaScript: {overflow}px"
+        name_top, desc_top = m.locator(".cols").first.evaluate("e => [...e.children].map(c => c.getBoundingClientRect().top)")
+        assert desc_top > name_top, "the French menu should stack on a phone"
+        shot(m, "6-nojs-phone")
+        step("no JavaScript, phone: the banner and the menu fit")
+        nojs.close()
+
+        # ---- With JavaScript: an address opens its page ----
+        d = ctx.new_page()
+        watch(d, "deep link")
+        d.goto(BASE + "/fr/cv")
+        expect(d.locator("#output")).to_contain_text("Développeur full-stack, Mindance", timeout=20_000)
+        assert d.evaluate("document.documentElement.lang") == "fr"
+        expect(d).to_have_title("CV - Johan Baskovec")
+        d.keyboard.type("contact", delay=10)
+        d.keyboard.press("Enter")
+        expect(d.locator("form.contact")).to_be_visible()
+        expect(d).to_have_url(BASE + "/fr/contact")
+        d.keyboard.press("Escape")
+        step("with JavaScript: /fr/cv opens the French resume, the address follows the commands")
         browser.close()
 
-    expected = ("404",)  # favicon requests in some browsers
+    expected = ("404", "422")  # favicon requests in some browsers; the contact form error page
     unexpected = [m for m in problems if not any(x in m for x in expected)]
     if unexpected:
         print("\nUnexpected browser problems:\n  " + "\n  ".join(unexpected))

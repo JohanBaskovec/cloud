@@ -16,11 +16,23 @@ const history = JSON.parse(sessionStorage.getItem("history") ?? "[]");
 let historyPos = history.length;
 let handler = () => {};
 let completions = () => [];
+let instant = false;   // no delays at all (pre-rendering the HTML version)
+let linkFor = (cmd) => `#${encodeURIComponent(cmd)}`;
+
+/// No animation: everything appears at once.
+export function setInstant(value) {
+  instant = value;
+}
+
+/// Where a [[command]] link points without JavaScript.
+export function setLinker(fn) {
+  linkFor = fn;
+}
 
 // ---- Printing ----
 
 function wait(ms) {
-  if (skipping || ms <= 0) return Promise.resolve();
+  if (skipping || instant || ms <= 0) return Promise.resolve();
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, ms);
     waiting.push(() => (clearTimeout(timer), resolve()));
@@ -74,7 +86,7 @@ export function parse(text) {
     let el;
     if (m[1]) {
       el = document.createElement("a");
-      el.href = `#${encodeURIComponent(m[1])}`;
+      el.href = linkFor(m[1]);
       el.className = "cmd";
       el.dataset.cmd = m[1];
       el.textContent = m[2] ?? m[1];
@@ -102,13 +114,25 @@ function lineElement(text, className, plain = false, indent = true) {
   const div = document.createElement("div");
   div.className = className ? `line ${className}` : "line";
   // Indented lines keep their indent when they wrap (narrow screens), and
-  // "- " bullets hang: wrapped text lines up after the dash.
-  const spaces = indent ? text.match(/^ */)[0].length : 0;
+  // "- " bullets hang: wrapped text lines up after the dash. Classes, not
+  // inline styles: the pre-rendered HTML has a strict CSP.
+  const spaces = indent ? Math.min(text.match(/^ */)[0].length, 8) : 0;
   if (spaces && spaces < text.length) {
-    const bullet = text.startsWith("- ", spaces) ? 2 : 0;
-    div.style.paddingLeft = `${spaces + bullet}ch`;
-    div.style.textIndent = `-${bullet}ch`;
+    div.classList.add(`indent-${spaces}`);
+    if (text.startsWith("- ", spaces)) div.classList.add("bullet");
     text = text.slice(spaces);
+  }
+  // "name<TAB>description": two columns, stacked on narrow screens (CSS).
+  const tab = plain ? -1 : text.indexOf("\t");
+  if (tab >= 0) {
+    div.classList.add("cols");
+    const [a, b] = [document.createElement("span"), document.createElement("span")];
+    a.className = "col1";
+    b.className = "col2";
+    a.append(...parse(text.slice(0, tab)));
+    b.append(...parse(text.slice(tab + 1)));
+    div.append(a, b);
+    return div;
   }
   if (text === "") div.append(" ");
   else if (plain) div.append(text);
@@ -239,7 +263,7 @@ function setInput(value) {
 async function submit() {
   const line = input.value;
   setInput("");
-  const echo = lineElement("");
+  const echo = lineElement("", "echo");
   echo.replaceChildren(...promptNodes(), document.createTextNode(line));
   output.append(echo);
   if (line.trim()) {
@@ -267,6 +291,7 @@ function complete() {
   }
 }
 
+promptLine.addEventListener("submit", (e) => e.preventDefault());
 input.addEventListener("input", renderInput);
 input.addEventListener("keyup", renderInput);
 input.addEventListener("click", renderInput);
@@ -312,9 +337,9 @@ export async function typeCommand(command) {
   for (const ch of command) {
     input.value += ch;
     renderInput();
-    await new Promise((r) => setTimeout(r, 18));
+    if (!instant) await new Promise((r) => setTimeout(r, 18));
   }
-  await new Promise((r) => setTimeout(r, 120));
+  if (!instant) await new Promise((r) => setTimeout(r, 120));
   await submit();
 }
 

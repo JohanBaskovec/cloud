@@ -1,0 +1,38 @@
+{
+ "fragments": {
+  "whoami": "<div class=\"line\">user (un invité très bienvenu)</div>",
+  "ls": "<div class=\"line\"><a href=\"/fr/cv\" class=\"cmd\" data-cmd=\"cv\">cv.txt</a>  <a href=\"/fr/contact\" class=\"cmd\" data-cmd=\"contact\">contact.txt</a>  <a href=\"/fr/projets\" class=\"cmd\" data-cmd=\"projets\">projets/</a></div>",
+  "dir": "<div class=\"line\"><a href=\"/fr/cv\" class=\"cmd\" data-cmd=\"cv\">cv.txt</a>  <a href=\"/fr/contact\" class=\"cmd\" data-cmd=\"contact\">contact.txt</a>  <a href=\"/fr/projets\" class=\"cmd\" data-cmd=\"projets\">projets/</a></div>",
+  "pwd": "<div class=\"line\">/home/user</div>",
+  "uname": "<div class=\"line\">Linux</div>",
+  "uname -a": "<div class=\"line\">Linux johanbaskovec.fr %KERNEL% %VERSION% %MACHINE% GNU/Linux</div>",
+  "sudo": "<div class=\"line\">user n'appartient pas au fichier sudoers. Cet incident sera signalé.</div>",
+  "su": "<div class=\"line\">user n'appartient pas au fichier sudoers. Cet incident sera signalé.</div>",
+  "rm": "<div class=\"line\">rm: Permission denied</div>",
+  "rm -rf /": "<div class=\"line\">Bien essayé. ;-)</div>",
+  "vim": "<div class=\"line\">vim : excellent choix, mais ce terminal n'a que <a href=\"/fr/contact\" class=\"cmd\" data-cmd=\"contact\">contact</a> pour écrire.</div>",
+  "vi": "<div class=\"line\">vi : excellent choix, mais ce terminal n'a que <a href=\"/fr/contact\" class=\"cmd\" data-cmd=\"contact\">contact</a> pour écrire.</div>",
+  "nano": "<div class=\"line\">nano : excellent choix, mais ce terminal n'a que <a href=\"/fr/contact\" class=\"cmd\" data-cmd=\"contact\">contact</a> pour écrire.</div>",
+  "emacs": "<div class=\"line\">emacs : excellent choix, mais ce terminal n'a que <a href=\"/fr/contact\" class=\"cmd\" data-cmd=\"contact\">contact</a> pour écrire.</div>",
+  "ed": "<div class=\"line\">ed : excellent choix, mais ce terminal n'a que <a href=\"/fr/contact\" class=\"cmd\" data-cmd=\"contact\">contact</a> pour écrire.</div>",
+  "hello": "<div class=\"line\">Bonjour ! Tapez <a href=\"/fr/aide\" class=\"cmd\" data-cmd=\"aide\">aide</a> pour voir ce que je sais faire.</div>",
+  "hi": "<div class=\"line\">Bonjour ! Tapez <a href=\"/fr/aide\" class=\"cmd\" data-cmd=\"aide\">aide</a> pour voir ce que je sais faire.</div>",
+  "bonjour": "<div class=\"line\">Bonjour ! Tapez <a href=\"/fr/aide\" class=\"cmd\" data-cmd=\"aide\">aide</a> pour voir ce que je sais faire.</div>",
+  "salut": "<div class=\"line\">Bonjour ! Tapez <a href=\"/fr/aide\" class=\"cmd\" data-cmd=\"aide\">aide</a> pour voir ce que je sais faire.</div>",
+  "cat": "<div class=\"line error\">cat: No such file or directory</div>",
+  "less": "<div class=\"line error\">cat: No such file or directory</div>",
+  "more": "<div class=\"line error\">cat: No such file or directory</div>",
+  "exit": "<div class=\"line\">déconnexion</div><div class=\"line\">Connection to johanbaskovec.fr closed.</div><div class=\"line\">&nbsp;</div><div class=\"line\"><a href=\"/run?cmd=reconnect&amp;lang=fr\" class=\"cmd\" data-cmd=\"reconnect\">&gt; se reconnecter</a></div>",
+  "logout": "<div class=\"line\">bash: logout: command not found</div><div class=\"line\"><a href=\"/run?cmd=reconnect&amp;lang=fr\" class=\"cmd\" data-cmd=\"reconnect\">&gt; se reconnecter</a></div>",
+  "quit": "<div class=\"line\">bash: quit: command not found</div><div class=\"line\"><a href=\"/run?cmd=reconnect&amp;lang=fr\" class=\"cmd\" data-cmd=\"reconnect\">&gt; se reconnecter</a></div>"
+ },
+ "contact_errors": {
+  "name": "<div class=\"line error\">erreur : indiquez votre nom</div>",
+  "email": "<div class=\"line error\">erreur : indiquez une adresse e-mail valide, pour que je puisse répondre</div>",
+  "message": "<div class=\"line error\">erreur : le message est vide</div>",
+  "too_many": "<div class=\"line error\">[ÉCHEC] Le message n'a pas pu être envoyé : trop de messages, réessayez plus tard</div><div class=\"line error\">Vous pouvez réessayer avec <a href=\"/fr/contact\" class=\"cmd\" data-cmd=\"contact\">contact</a>, ou écrire à l'adresse ci-dessus.</div>",
+  "failed": "<div class=\"line error\">[ÉCHEC] Le message n'a pas pu être envoyé : vous semblez être hors ligne</div><div class=\"line error\">Vous pouvez réessayer avec <a href=\"/fr/contact\" class=\"cmd\" data-cmd=\"contact\">contact</a>, ou écrire à l'adresse ci-dessus.</div>"
+ },
+ "echo": "<div class=\"line echo\"><span class=\"ps1\"><span class=\"userhost\">user@johanbaskovec.fr</span>:<span class=\"path\">~</span>$ </span>XCMDX</div>",
+ "not_found": "<div class=\"line error\">bash: XCMDX : commande introuvable</div><div class=\"line\">Tapez <a href=\"/fr/aide\" class=\"cmd\" data-cmd=\"aide\">aide</a> pour voir les commandes disponibles.</div>"
+}

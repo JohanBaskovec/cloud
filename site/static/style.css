@@ -24,13 +24,43 @@ body {
   position: fixed;
   inset: 0;
   overflow-y: auto;
+  container: screen / inline-size; /* layouts below adapt to its width in characters */
   padding: 0.5rem 0.75rem 1.5rem;
   cursor: text;
 }
 
-.line { white-space: pre-wrap; overflow-wrap: anywhere; min-height: var(--line); }
+.line { white-space: pre-wrap; overflow-wrap: anywhere; min-height: var(--line); --i: 0ch; padding-left: var(--i); }
+/* Indented lines keep their indent when they wrap; "- " bullets hang. */
+.line.indent-1 { --i: 1ch; } .line.indent-2 { --i: 2ch; } .line.indent-3 { --i: 3ch; } .line.indent-4 { --i: 4ch; }
+.line.indent-5 { --i: 5ch; } .line.indent-6 { --i: 6ch; } .line.indent-7 { --i: 7ch; } .line.indent-8 { --i: 8ch; }
+.line.bullet { padding-left: calc(var(--i) + 2ch); text-indent: -2ch; }
+/* Rules (-------) are cut at the edge of the screen. */
+.line.rule { white-space: pre; overflow: hidden; }
+/* The command menu: two columns, or the description under the name when narrow. */
+.cols { display: flex; }
+.cols .col1 { flex: none; width: 19ch; }
+.cols .col2 { flex: 1; min-width: 0; }
+@container screen (width < 44ch) {
+  .cols { display: block; }
+  .cols .col1, .cols .col2 { display: block; width: auto; }
+  .cols .col2 { padding-left: 4ch; }
+}
+@container screen (width < 52ch) {
+  :lang(fr) .cols { display: block; }
+  :lang(fr) .cols .col1, :lang(fr) .cols .col2 { display: block; width: auto; }
+  :lang(fr) .cols .col2 { padding-left: 4ch; }
+}
 .banner { color: var(--green); font-weight: bold; }
 .banner .line { white-space: pre; overflow-wrap: normal; }
+/* Without JavaScript, the page has every version of the banner and shows the
+   widest that fits (widths from banner.js). */
+.banner .variant { display: none; }
+@container screen (width >= 94ch) { .banner .v94 { display: block; } }
+@container screen (75ch <= width < 94ch) { .banner .v75 { display: block; } }
+@container screen (62ch <= width < 75ch) { .banner .v62 { display: block; } }
+@container screen (48ch <= width < 62ch) { .banner .v48 { display: block; } }
+@container screen (38ch <= width < 48ch) { .banner .v38 { display: block; } }
+@container screen (width < 38ch) { .banner .v38 { display: block; font-size: calc(100cqw / 38 / 0.61); } }
 .probe { position: absolute; visibility: hidden; white-space: pre; }
 
 a.cmd, a.ext, .buttons button {
@@ -71,6 +101,19 @@ strong { color: #fff; }
   caret-color: transparent; color: transparent; background: transparent;
 }
 
+/* With JavaScript, the page's HTML version stays hidden until the terminal
+   replaces it (see js.js). */
+.js:not(.ready) #screen { visibility: hidden; }
+
+/* Without JavaScript, the prompt is a plain form: show the real input. */
+html:not(.js) #prompt { display: flex; align-items: baseline; }
+html:not(.js) #before, html:not(.js) #cursor, html:not(.js) #after { display: none; }
+html:not(.js) .js-only { display: none; }
+html:not(.js) #input {
+  position: static; flex: 1; min-width: 0; opacity: 1;
+  font: inherit; color: var(--fg); caret-color: var(--fg); outline: none;
+}
+
 /* Contact form, in the terminal */
 .field { display: flex; align-items: baseline; min-height: var(--line); }
 .field .label { white-space: pre; flex: none; color: var(--green); }
@@ -91,6 +134,7 @@ strong { color: #fff; }
 #tmux { display: none; }
 @media (max-width: 700px) {
   body { font-size: 13px; }
+  html:not(.js) #input { font-size: 16px; } /* smaller makes phones zoom in */
   #screen { bottom: var(--line); padding: 0.4rem 0.5rem 1rem; }
   #tmux {
     display: flex; justify-content: space-between;

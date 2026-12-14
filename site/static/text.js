@@ -13,6 +13,11 @@ export const TEXT = {
   en: {
     welcome: "Welcome! I am Johan, a software engineer. If you have any question or need help, please send me a ~~ticket~~ e-mail.",
     firstLogin: "This is your first login. Make yourself at home.",
+    meta: {
+      title: "Johan Baskovec - Full-stack developer",
+      description: "Johan Baskovec, full-stack developer with 6 years of experience (TypeScript, React, Go, Python, Java). Resume, projects and contact, in a terminal.",
+      titles: { help: "Help", resume: "Resume", contact: "Contact", projects: "Projects" },
+    },
     commandsTitle: "Available commands:",
     commands: {
       help: "show this list",
@@ -152,6 +157,11 @@ export const TEXT = {
   fr: {
     welcome: "Bienvenue ! Je suis Johan, ingénieur logiciel. Si vous avez une question ou besoin d'aide, envoyez-moi un ~~ticket~~ e-mail.",
     firstLogin: "C'est votre première connexion. Faites comme chez vous.",
+    meta: {
+      title: "Johan Baskovec - Développeur full-stack",
+      description: "Johan Baskovec, développeur full-stack, 6 ans d'expérience (TypeScript, React, Go, Python, Java). CV, projets et contact, dans un terminal.",
+      titles: { help: "Aide", resume: "CV", contact: "Contact", projects: "Projets" },
+    },
     commandsTitle: "Commandes disponibles :",
     commands: {
       help: "afficher cette liste",

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="fr"><head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
+  <title>Contact - Johan Baskovec</title>
+  <meta name="description" content="Johan Baskovec, développeur full-stack, 6 ans d'expérience (TypeScript, React, Go, Python, Java). CV, projets et contact, dans un terminal.">
+  <link rel="canonical" href="https://johanbaskovec.fr/fr/contact">
+  <link rel="alternate" hreflang="en" href="https://johanbaskovec.fr/en/contact">
+  <link rel="alternate" hreflang="fr" href="https://johanbaskovec.fr/fr/contact">
+  <link rel="alternate" hreflang="x-default" href="https://johanbaskovec.fr/en/contact">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="johanbaskovec.fr">
+  <meta property="og:title" content="Contact - Johan Baskovec">
+  <meta property="og:description" content="Johan Baskovec, développeur full-stack, 6 ans d'expérience (TypeScript, React, Go, Python, Java). CV, projets et contact, dans un terminal.">
+  <meta property="og:url" content="https://johanbaskovec.fr/fr/contact">
+  <meta property="og:locale" content="fr_FR">
+  <meta property="og:image" content="https://johanbaskovec.fr/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/js.js"></script>
+  <script type="module" src="/commands.js"></script>
+</head>
+<body>
+  <main id="screen">
+    <div id="output" role="log" aria-live="polite"><div class="line echo"><span class="ps1"><span class="userhost">user@johanbaskovec.fr</span>:<span class="path">~</span>$ </span>contact</div><div class="line">E-mail : <a href="mailto:contact@johanbaskovec.fr" class="ext">contact@johanbaskovec.fr</a></div><div class="line">&nbsp;</div><div class="line">Ou écrivez-moi directement ici :</div><form class="contact form-active" novalidate="" method="post" action="/api/contact"><div class="line"></div><div class="line rule">--- formulaire de contact ------------------------------</div><label class="field input"><span class="label">nom     &gt; </span><input name="name" autocomplete="name" maxlength="100" spellcheck="false" value="%NAME%"></label><label class="field input"><span class="label">e-mail  &gt; </span><input name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" spellcheck="false" value="%EMAIL%"></label><label class="field textarea"><span class="label">message &gt; </span><textarea name="message" rows="4" maxlength="5000" spellcheck="true">%MESSAGE%</textarea></label><input name="website" tabindex="-1" autocomplete="off" class="trap" aria-hidden="true"><input type="hidden" name="lang" value="fr"><div class="line buttons"><button type="submit">[ envoyer ]</button> <button type="button" class="js-only">[ annuler ]</button></div><div class="line dim js-only">Entrée : champ suivant. Ctrl+Entrée : envoyer. Échap : annuler.</div><div class="line rule">--------------------------------------------------------</div><div class="status"><!--status--></div></form><!--end--></div>
+    <!-- Without JavaScript, the prompt is a plain form: the server runs the command. -->
+    <form id="prompt" action="/run" method="get">
+      <span id="ps1-remote" class="ps1"><span class="userhost">user@johanbaskovec.fr</span>:<span class="path">~</span>$ </span><span id="ps1-local" class="ps1" hidden=""><span class="userhost local">you@home</span>:<span class="path">~</span>$ </span><span id="before"></span><span id="cursor" class="blink">&nbsp;</span><span id="after"></span>
+      <input id="input" name="cmd" aria-label="Command" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send">
+      <input id="prompt-lang" type="hidden" name="lang" value="fr">
+    </form>
+  </main>
+  <footer id="tmux" aria-hidden="true">
+    <span>[0] <span id="tmux-window">0:bash*</span></span>
+    <span id="tmux-clock">"johanbaskovec.fr"</span>
+  </footer>
+
+
+
+</body></html>

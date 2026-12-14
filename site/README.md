@@ -5,6 +5,21 @@ the server over SSH. On phones it looks like a tmux session. No frontend
 framework, no build step: plain ES modules in `static/`, served by a small
 Axum app.
 
+## Without JavaScript
+
+Every page also exists as plain HTML, for visitors without JavaScript, search
+engines and link previews: `/en/`, `/en/help`, `/en/resume`, `/en/contact`,
+`/en/projects`, and `/fr/`, `/fr/aide`, `/fr/cv`, `/fr/contact`, `/fr/projets`
+(`/` and `/cv` use the browser's language). Links are real links, the prompt is
+a form (`/run?cmd=whoami`), and the contact form posts normally. With
+JavaScript, the terminal replaces the HTML and plays the animation.
+
+That HTML is the terminal itself, run once in headless Chromium with no
+animation (`prerender/prerender.py`), saved in `prerendered/` and compiled into
+the binary. **After changing anything in `static/`, run `prerender/build.sh`**
+(it builds, pre-renders, and builds again), then commit `prerendered/` too.
+It also makes `static/og.png`, the link preview image.
+
 ## Files
 
 | File                  | What                                                          |
@@ -16,6 +31,8 @@ Axum app.
 | `src/contact.rs`      | `POST /api/contact`: checks and stores messages               |
 | `src/mailer.rs`       | Sends stored messages by e-mail, retries until it works       |
 | `src/main.rs`         | `GET /api/info` (kernel, distro, visitor IP), static files    |
+| `src/pages.rs`        | The HTML version: pages, `/run`, contact form without JavaScript |
+| `prerender/`          | Makes the HTML version from the terminal (see above)          |
 
 Text markup in `text.js`: `[[command]]` or `[[command|label]]` is a clickable
 command, `<<https://...|label>>` a link, `~~text~~` strikethrough, `**text**` bold.
@@ -48,7 +65,8 @@ After creating or changing it: `systemctl restart site`.
 
 ## Test
 
-    cargo build -p site
+    site/prerender/build.sh
     [BROWSER=firefox] /root/e2e-venv/bin/python site/e2e/test_site.py target/debug/site [screenshot-dir]
 
-It runs the app with a temporary database and a fake mail server.
+It runs the app with a temporary database and a fake mail server, with and
+without JavaScript.

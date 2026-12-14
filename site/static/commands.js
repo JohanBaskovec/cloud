@@ -5,22 +5,80 @@ import * as term from "/terminal.js";
 import { TEXT, EMAIL } from "/text.js";
 import { BANNERS } from "/banner.js";
 
-let lang = localStorage.getItem("lang") ?? (navigator.language?.toLowerCase().startsWith("fr") ? "fr" : "en");
+// Pre-rendering: the server's HTML version is this page, run once with no
+// animation (see prerender/prerender.py).
+const PRERENDER = new URLSearchParams(location.search).has("prerender");
+
+// ---- Pages: every menu command has its own address, in each language ----
+
+const ROUTES = {
+  help: { en: "help", fr: "aide" },
+  resume: { en: "resume", fr: "cv" },
+  contact: { en: "contact", fr: "contact" },
+  projects: { en: "projects", fr: "projets" },
+};
+const other = (l) => (l === "en" ? "fr" : "en");
+const pathFor = (route, l) => `/${l}/${route ? ROUTES[route][l] : ""}`;
+
+// /fr/cv: French, resume. /cv: resume, in the visitor's language.
+const [, prefix, segment] = location.pathname.match(/^\/(?:(en|fr)(?:\/|$))?([^/]*)/) ?? [];
+const initialRoute = Object.keys(ROUTES).find((r) => Object.values(ROUTES[r]).includes(segment)) ?? null;
+let route = null; // the page we're on, for the address bar
+
+// /run?cmd=whoami&lang=fr: the HTML version's prompt (a form) and links.
+const query = new URLSearchParams(location.search);
+const runCommand = location.pathname === "/run" ? query.get("cmd") : null;
+const queryLang = ["en", "fr"].includes(query.get("lang")) ? query.get("lang") : null;
+
+let lang = prefix ?? queryLang ?? localStorage.getItem("lang") ?? (navigator.language?.toLowerCase().startsWith("fr") ? "fr" : "en");
 const t = () => TEXT[lang];
 
-function setLanguage(value) {
+function setLanguage(value, { save = true } = {}) {
   lang = value;
-  localStorage.setItem("lang", value);
+  if (save && !PRERENDER) localStorage.setItem("lang", value);
   document.documentElement.lang = value;
+  document.querySelector("#prompt-lang").value = value;
+  setMeta();
 }
-setLanguage(lang);
+
+/// Title, description and links for search engines and link previews.
+function setMeta() {
+  const m = t().meta;
+  document.title = route ? `${m.titles[route]} - Johan Baskovec` : m.title;
+  const url = `https://johanbaskovec.fr${pathFor(route, lang)}`;
+  const set = (selector, attr, value) => document.querySelector(selector)?.setAttribute(attr, value);
+  set('meta[name="description"]', "content", m.description);
+  set('link[rel="canonical"]', "href", url);
+  set('link[hreflang="en"]', "href", `https://johanbaskovec.fr${pathFor(route, "en")}`);
+  set('link[hreflang="fr"]', "href", `https://johanbaskovec.fr${pathFor(route, "fr")}`);
+  set('link[hreflang="x-default"]', "href", `https://johanbaskovec.fr${pathFor(route, "en")}`);
+  set('meta[property="og:title"]', "content", document.title);
+  set('meta[property="og:description"]', "content", m.description);
+  set('meta[property="og:url"]', "content", url);
+  set('meta[property="og:locale"]', "content", lang === "fr" ? "fr_FR" : "en_US");
+}
+
+/// Show the page's own address (shareable), without reloading anything.
+function setRoute(value) {
+  route = value;
+  setMeta();
+  if (!PRERENDER && location.pathname !== pathFor(route, lang)) history.replaceState(null, "", pathFor(route, lang));
+}
+
+/// Where a [[command]] link goes without JavaScript.
+function linkFor(cmd) {
+  const command = find(cmd);
+  if (command?.menu === "change_language") return pathFor(route, other(lang));
+  if (command?.menu in ROUTES) return pathFor(command.menu, lang);
+  return `/run?cmd=${encodeURIComponent(cmd)}&lang=${lang}`;
+}
 
 // ---- Commands ----
 
 const COMMANDS = [
   // Shown in the list, in this order.
   { names: ["help", "aide"], menu: "help", run: help },
-  { names: ["resume", "cv"], menu: "resume", run: () => term.print(t().resume, { delay: 20 }) },
+  { names: ["resume", "cv"], menu: "resume", run: resume },
   { names: ["contact"], menu: "contact", run: contact },
   { names: ["change_language", "changer_langue"], menu: "change_language", run: changeLanguage },
   { names: ["projects", "projets"], menu: "projects", run: projects },
@@ -100,22 +158,23 @@ function distance(a, b) {
 
 // ---- help / aide ----
 
-async function help() {
+async function help({ asCommand = true } = {}) {
+  if (asCommand) setRoute("help");
   // The menu shows each command's name in the current language only (names
-  // are [english, french]); typing either one always works.
-  const entries = COMMANDS.filter((c) => c.menu).map((c) => ({
-    name: (lang === "fr" && c.names[1]) || c.names[0],
-    description: t().commands[c.menu],
-  }));
-  const width = Math.max(...entries.map((e) => e.name.length)) + 4;
-  const wide = term.columns() >= 2 + width + Math.max(...entries.map((e) => e.description.length));
+  // are [english, french]); typing either one always works. Two columns,
+  // stacked by CSS when the screen is narrow.
   const lines = [t().commandsTitle];
-  for (const { name, description } of entries) {
-    if (wide) lines.push(`  [[${name}]]${" ".repeat(width - name.length)}${description}`);
-    else lines.push(`  [[${name}]]`, `      ${description}`);
+  for (const c of COMMANDS.filter((c) => c.menu)) {
+    const name = (lang === "fr" && c.names[1]) || c.names[0];
+    lines.push(`  [[${name}]]\t${t().commands[c.menu]}`);
   }
   lines.push("", t().hint);
   await term.print(lines, { delay: 60 });
+}
+
+async function resume() {
+  setRoute("resume");
+  await term.print(t().resume, { delay: 20 });
 }
 
 // ---- change_language / changer_langue ----
@@ -124,13 +183,15 @@ async function changeLanguage(args) {
   const wanted = (args[0] ?? "").toLowerCase();
   if (["en", "english", "anglais"].includes(wanted)) setLanguage("en");
   else if (["fr", "french", "francais", "français"].includes(wanted)) setLanguage("fr");
-  else setLanguage(lang === "en" ? "fr" : "en");
+  else setLanguage(other(lang));
+  setRoute(route);
   await term.print(t().languageSet);
 }
 
 // ---- projects / projets ----
 
 async function projects() {
+  setRoute("projects");
   await term.print(t().projects, { delay: 350 });
 }
 
@@ -173,6 +234,7 @@ async function reconnect() {
 // ---- contact ----
 
 async function contact() {
+  setRoute("contact");
   await term.print(t().contactIntro(EMAIL));
   const f = t().form;
   const fields = [
@@ -181,18 +243,23 @@ async function contact() {
     ["message", f.message, "textarea", { rows: 4, maxLength: 5000 }],
   ];
   const width = Math.max(...fields.map(([, label]) => label.length));
-  const rule = (title) => title + "-".repeat(Math.max(4, Math.min(56, term.columns() - 2) - title.length));
+  // Cut by CSS at the edge of the screen.
+  const rule = (title) => title + "-".repeat(56 - title.length);
 
+  // A real form, so it also works without JavaScript (the server answers
+  // with a page); with JavaScript, it's sent with fetch.
   const form = document.createElement("form");
   form.className = "contact form-active";
   form.noValidate = true;
+  form.method = "post";
+  form.action = "/api/contact";
   const line = (text, className = "") => {
     const div = document.createElement("div");
     div.className = `line ${className}`.trim();
     div.textContent = text;
     return div;
   };
-  form.append(line(""), line(rule(f.title)));
+  form.append(line(""), line(rule(f.title), "rule"));
   for (const [name, label, tag, attrs] of fields) {
     const row = document.createElement("label");
     row.className = `field ${tag}`;
@@ -212,15 +279,17 @@ async function contact() {
   const trap = Object.assign(document.createElement("input"), { name: "website", tabIndex: -1, autocomplete: "off" });
   trap.className = "trap";
   trap.setAttribute("aria-hidden", "true");
-  form.append(trap);
+  form.append(trap, Object.assign(document.createElement("input"), { type: "hidden", name: "lang", value: lang }));
 
   const buttons = document.createElement("div");
   buttons.className = "line buttons";
   const send = Object.assign(document.createElement("button"), { type: "submit", textContent: `[ ${f.send} ]` });
   const cancel = Object.assign(document.createElement("button"), { type: "button", textContent: `[ ${f.cancel} ]` });
+  cancel.className = "js-only"; // the HTML version has no cancel: just leave the page
   buttons.append(send, " ", cancel);
   const status = document.createElement("div");
-  form.append(buttons, line(f.help, "dim"), line(rule("")), status);
+  status.className = "status";
+  form.append(buttons, line(f.help, "dim js-only"), line(rule(""), "rule"), status);
   term.show(form);
   form.elements.name.focus({ preventScroll: true });
 
@@ -238,6 +307,7 @@ async function contact() {
 
     async function submit() {
       const data = Object.fromEntries(new FormData(form));
+      data.lang = lang;
       const email = data.email.trim();
       const problem =
         !data.name.trim() ? "name" :
@@ -336,14 +406,14 @@ async function login({ typeSsh }) {
     if (system) {
       lines.push(`Linux johanbaskovec.fr ${system.kernel} ${system.version} ${system.machine}`, system.distro, "");
     }
-    const last = localStorage.getItem("lastLogin");
+    const last = PRERENDER ? null : localStorage.getItem("lastLogin");
     lines.push(last ? `Last login: ${ctime(new Date(Number(last)))} from ${system?.ip ?? "127.0.0.1"}` : t().firstLogin);
-    localStorage.setItem("lastLogin", Date.now());
+    if (!PRERENDER) localStorage.setItem("lastLogin", Date.now());
     await term.print(lines, { delay: 70 });
     await term.print("");
     await term.printBanner(BANNERS);
     await term.print(["", t().welcome, ""], { delay: 70 });
-    await help();
+    await help({ asCommand: false });
   });
   term.focusPrompt();
 }
@@ -355,6 +425,7 @@ function setWindow(name) {
 }
 
 function clock() {
+  if (PRERENDER) return (document.querySelector("#tmux-clock").textContent = '"johanbaskovec.fr"');
   const d = new Date();
   const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()];
   document.querySelector("#tmux-clock").textContent =
@@ -366,4 +437,25 @@ setInterval(clock, 10_000);
 // ---- Start ----
 
 term.onCommand(execute, allNames);
-login({ typeSsh: true });
+term.setLinker(linkFor);
+setLanguage(lang, { save: !prefix && !queryLang }); // an address in a language doesn't change the saved choice
+
+async function start() {
+  // The server's HTML version of the page is replaced by the live terminal.
+  document.querySelector("#output").replaceChildren();
+  document.documentElement.classList.add("js", "ready");
+  if (PRERENDER) {
+    term.setInstant(true);
+    window.prerender = { term, TEXT, lang: () => lang, execute };
+  }
+  await login({ typeSsh: true });
+  const command = initialRoute ? ROUTES[initialRoute][lang] : runCommand;
+  if (command) {
+    const running = term.typeCommand(command);
+    // The contact form waits for the visitor: don't wait for it.
+    if (initialRoute === "contact") await new Promise((r) => requestAnimationFrame(r));
+    else await running;
+  }
+  document.documentElement.dataset.rendered = "1";
+}
+start();
