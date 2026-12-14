@@ -128,18 +128,40 @@ def wait_for(n, timeout):
     return len(received) >= n
 
 
+# The data key a browser would create and keep. The server only gets
+# random-looking key material here: it can't check it anyway.
+DATA_KEY = AESGCM.generate_key(bit_length=256)
+
+
+def encrypt(value, context):
+    """Same format as e2ee.js encryptJson."""
+    iv = secrets.token_bytes(12)
+    ct = AESGCM(DATA_KEY).encrypt(iv, json.dumps(value).encode(), context.encode())
+    return "v1." + b64url(iv + ct)
+
+
+def decrypt_data(text, context):
+    raw = base64.urlsafe_b64decode(text[3:] + "=" * (-len(text[3:]) % 4))
+    return json.loads(AESGCM(DATA_KEY).decrypt(raw[:12], raw[12:], context.encode()))
+
+
 def event(id, title, remind_in_seconds, updated_at):
     now = int(time.time())
     start = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 600))
     end = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 4200))
+    data = encrypt({"title": title, "notes": "", "reminder": 10}, f"calendar-event:{id}")
     return {
-        "id": id, "title": title, "notes": "", "all_day": False, "start": start, "end": end,
-        "reminder": 10, "remind_at": now + remind_in_seconds, "deleted": False, "updated_at": updated_at,
+        "id": id, "data": data, "all_day": False, "start": start, "end": end,
+        "remind_at": now + remind_in_seconds, "deleted": False, "updated_at": updated_at,
     }
 
 
 try:
-    api("POST", "/register", {"username": "reminder-test", "password": "password123"})
+    rnd = lambda n: b64url(secrets.token_bytes(n))
+    api("POST", "/register", {
+        "username": "reminder-test", "salt": rnd(16), "auth_key": rnd(32), "wrapped_key": rnd(60),
+        "recovery_auth": rnd(32), "recovery_wrapped_key": rnd(60),
+    })
     endpoint = f"http://127.0.0.1:{PUSH_PORT}/push/{uuid.uuid4()}"
     api("POST", "/push/subscribe", {"endpoint": endpoint, "keys": {"p256dh": b64url(ua_public), "auth": b64url(auth_secret)}})
     step("device subscribed")
@@ -158,8 +180,9 @@ try:
     api("POST", "/sync", {"cursor": 0, "changes": [event(event_id, "Dentist", 3, 1000)]})
     assert wait_for(2, 30), "reminder not sent"
     payload = received[1]["payload"]
-    assert payload["id"] == event_id and payload["title"] == "Dentist" and payload["all_day"] is False, payload
-    step("reminder is sent when due, with the event's details")
+    assert payload["id"] == event_id and payload["all_day"] is False and "title" not in payload, payload
+    assert decrypt_data(payload["data"], f"calendar-event:{event_id}")["title"] == "Dentist"
+    step("reminder is sent when due; the title is in it only encrypted, for the device")
 
     time.sleep(20)  # more than one round of the 15 s reminder task
     assert len(received) == 2, f"duplicate reminder: {len(received)} messages"
@@ -167,7 +190,7 @@ try:
 
     api("POST", "/sync", {"cursor": 0, "changes": [event(event_id, "Dentist (moved)", 3, 2000)]})
     assert wait_for(3, 30), "moved event's reminder not sent"
-    assert received[2]["payload"]["title"] == "Dentist (moved)"
+    assert decrypt_data(received[2]["payload"]["data"], f"calendar-event:{event_id}")["title"] == "Dentist (moved)"
     step("moving an event re-arms its reminder")
 
     push_status["code"] = 410  # the push service says: this subscription is gone

@@ -70,6 +70,18 @@ h2 { font-size: 1rem; margin: 1.2rem 0 0.4rem; }
 #login-view { min-height: 100dvh; display: grid; place-items: center; padding: 1rem; background: var(--bg-soft); }
 .card { width: min(24rem, 100%); padding: 1.5rem; border-radius: 0.75rem; background: var(--bg); box-shadow: 0 1px 3px rgb(0 0 0 / 0.15); }
 .card h1 { margin-top: 0; }
+button:disabled { opacity: 0.6; cursor: default; }
+button.link { padding: 0; background: none; color: var(--accent); text-decoration: underline; }
+.recovery-key {
+  font: 1.15rem/1.4 ui-monospace, monospace;
+  letter-spacing: 0.05em;
+  text-align: center;
+  padding: 0.75rem;
+  background: var(--bg-soft);
+  border-radius: 0.4rem;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
 
 /* ---- App layout ---- */
 #app { display: flex; flex-direction: column; height: 100dvh; }

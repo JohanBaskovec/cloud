@@ -61,3 +61,21 @@ li button:hover { background: #fee2e2; color: #b91c1c; }
 
 .hint { color: #a1a1aa; font-size: 0.85rem; }
 #error { color: #b91c1c; min-height: 1.2em; }
+
+button:disabled { opacity: 0.6; cursor: default; }
+button.link { padding: 0; background: none; color: #2563eb; text-decoration: underline; }
+button.link:hover { background: none; color: #1d4ed8; }
+label.check { display: flex; gap: 0.5rem; align-items: center; }
+label.check input { display: inline; width: auto; margin: 0; }
+.auth .error { color: #b91c1c; min-height: 1.2em; }
+.recovery-key {
+  font: 1.15rem/1.4 ui-monospace, monospace;
+  letter-spacing: 0.05em;
+  text-align: center;
+  padding: 0.75rem;
+  background: #f4f4f5;
+  border-radius: 0.4rem;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+li.unreadable span { color: #a1a1aa; font-style: italic; }

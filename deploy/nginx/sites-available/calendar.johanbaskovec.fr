@@ -10,8 +10,8 @@ server {
         include snippets/proxy-app.conf;
     }
 
-    location ~ ^/api/(login|register)$ {
-        limit_req zone=login burst=5 nodelay;
+    location ~ ^/api/(login|register|recover/start|recover/finish)$ {
+        limit_req zone=login burst=10 nodelay;
         error_page 429 = @too_many;
         proxy_pass http://127.0.0.1:3001;
         include snippets/proxy-app.conf;

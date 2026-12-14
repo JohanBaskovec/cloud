@@ -215,12 +215,15 @@ pub async fn test(State(state): State<AppState>, user: AuthUser) -> Result<Json<
 struct DueReminder {
     id: String,
     user_id: i64,
-    title: String,
+    data: String,
     all_day: bool,
     start_at: String,
     end_at: String,
     remind_at: i64,
 }
+
+/// Push messages are limited to about 4 KB; leave room for the other fields.
+const MAX_PUSH_DATA_LEN: usize = 3500;
 
 /// Every 15 seconds, send the reminders that are due.
 pub fn spawn_reminder_task(db: SqlitePool, push: Arc<Push>) {
@@ -240,7 +243,7 @@ async fn send_due_reminders(db: &SqlitePool, push: &Push) -> Result<(), AppError
     // an event (new remind_at) re-arms its reminder. Reminders more than an
     // hour late (e.g. the server was down) are skipped rather than sent stale.
     let due: Vec<DueReminder> = sqlx::query_as(
-        "SELECT id, user_id, title, all_day, start_at, end_at, remind_at FROM events
+        "SELECT id, user_id, data, all_day, start_at, end_at, remind_at FROM events
          WHERE deleted = 0 AND remind_at IS NOT NULL
            AND remind_at <= unixepoch() AND remind_at > unixepoch() - 3600
            AND notified_at IS NOT remind_at",
@@ -255,9 +258,12 @@ async fn send_due_reminders(db: &SqlitePool, push: &Push) -> Result<(), AppError
             .bind(&r.id)
             .execute(db)
             .await?;
-        // The service worker formats the time in the phone's own time zone.
+        // The server can't read the title: the phone's service worker decrypts
+        // `data` (if it fits in a push message, else it uses its own copy of
+        // the event) and formats the time in the phone's own time zone.
+        let data = (r.data.len() <= MAX_PUSH_DATA_LEN).then_some(r.data);
         let payload = json!({
-            "id": r.id, "title": r.title, "all_day": r.all_day,
+            "id": r.id, "data": data, "all_day": r.all_day,
             "start": r.start_at, "end": r.end_at,
         });
         // If the phone is offline, the push service keeps the message for up

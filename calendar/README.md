@@ -21,13 +21,18 @@ other apps (see the main README).
   end-to-end encrypted; the VAPID signing key is generated on first start and
   stored in the database. The phone must be online at reminder time (the push
   service holds the message for up to an hour).
+- **End-to-end encryption:** title, notes and the reminder setting are
+  encrypted on the device before sync (`static/store.js`); the server sees
+  only the times. The copy on the device is decrypted. Reminder pushes carry
+  the encrypted data (if under ~3.5 KB) and the service worker decrypts the
+  title with the device's key; otherwise it uses its local copy of the event.
 - **Updates:** the server stamps `sw.js` with a hash of all frontend files, so
   a new deploy makes browsers install the new version automatically.
 
 ## API
 
-All under `/api`, JSON, session cookie (shared accounts: `/register`, `/login`,
-`/logout`, `/me`).
+All under `/api`, JSON, session cookie (shared accounts: `/prelogin`,
+`/register`, `/login`, `/logout`, `/me`, `/recover/start`, `/recover/finish`).
 
 | Method | Path               | Body / notes                                    |
 |--------|--------------------|-------------------------------------------------|
@@ -37,5 +42,7 @@ All under `/api`, JSON, session cookie (shared accounts: `/register`, `/login`,
 | POST   | `/push/unsubscribe`| `{endpoint}`                                    |
 | POST   | `/push/test`       | sends a test notification to your devices       |
 
-Event: `{id (UUID), title, notes, all_day, start, end, reminder, remind_at, deleted, updated_at}`.
+Event: `{id (UUID), data, all_day, start, end, remind_at, deleted, updated_at}`,
+where `data` is `{title, notes, reminder}` encrypted on the device (empty for
+deleted events).
 Timed events use UTC RFC 3339 times; all-day events use dates, end exclusive.

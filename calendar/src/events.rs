@@ -5,26 +5,30 @@
 //! changed on the server since the device's last sync (its "cursor").
 
 use axum::{Json, extract::State};
-use common::{AppError, AuthUser};
+use common::{AppError, AuthUser, check_encrypted};
 use serde::{Deserialize, Serialize};
 use time::{Date, OffsetDateTime, format_description::well_known::Rfc3339, macros::format_description};
 
 use crate::AppState;
 
 const MAX_CHANGES: usize = 1000;
+/// Encrypted {title, notes, reminder}: room for 500 + 10000 characters, even in emoji.
+const MAX_DATA_LEN: usize = 80_000;
 
+/// An event as the server sees it: the title, notes and reminder setting are
+/// end-to-end encrypted in `data`; the times are readable.
 #[derive(Serialize, Deserialize, sqlx::FromRow, Clone)]
 pub struct Event {
     id: String,
-    title: String,
+    /// Encrypted by the device; empty for deleted events.
     #[serde(default)]
-    notes: String,
+    data: String,
     all_day: bool,
     #[sqlx(rename = "start_at")]
     start: String,
     #[sqlx(rename = "end_at")]
     end: String,
-    reminder: Option<i64>,
+    /// When to send the reminder (unix seconds), if any.
     remind_at: Option<i64>,
     #[serde(default)]
     deleted: bool,
@@ -47,7 +51,7 @@ pub struct SyncResponse {
 // A macro, not a const: sqlx only accepts SQL fixed at compile time (`concat!`).
 macro_rules! event_columns {
     () => {
-        "id, title, notes, all_day, start_at, end_at, reminder, remind_at, deleted, updated_at"
+        "id, data, all_day, start_at, end_at, remind_at, deleted, updated_at"
     };
 }
 
@@ -70,14 +74,14 @@ pub async fn sync(
         // Every write gets the next change number (`rev`); SQLite allows one
         // writer at a time, so revs are committed in increasing order.
         sqlx::query(
-            "INSERT INTO events (id, user_id, title, notes, all_day, start_at, end_at,
-                                 reminder, remind_at, deleted, updated_at, rev)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            "INSERT INTO events (id, user_id, data, all_day, start_at, end_at,
+                                 remind_at, deleted, updated_at, rev)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
                      (SELECT COALESCE(MAX(rev), 0) + 1 FROM events))
              ON CONFLICT(id) DO UPDATE SET
-                 title = excluded.title, notes = excluded.notes, all_day = excluded.all_day,
+                 data = excluded.data, all_day = excluded.all_day,
                  start_at = excluded.start_at, end_at = excluded.end_at,
-                 reminder = excluded.reminder, remind_at = excluded.remind_at,
+                 remind_at = excluded.remind_at,
                  deleted = excluded.deleted, updated_at = excluded.updated_at,
                  rev = excluded.rev
              WHERE events.user_id = excluded.user_id
@@ -85,13 +89,12 @@ pub async fn sync(
         )
         .bind(&e.id)
         .bind(user.id)
-        .bind(e.title.trim())
-        .bind(&e.notes)
+        // Nothing of a deleted event is kept but its id and times.
+        .bind(if e.deleted { "" } else { e.data.as_str() })
         .bind(e.all_day)
         .bind(&e.start)
         .bind(&e.end)
-        .bind(e.reminder)
-        .bind(e.remind_at)
+        .bind(if e.deleted { None } else { e.remind_at })
         .bind(e.deleted)
         .bind(e.updated_at)
         .execute(&mut *tx)
@@ -137,20 +140,8 @@ fn validate(e: &Event) -> Result<(), AppError> {
     if uuid::Uuid::parse_str(&e.id).is_err() {
         return bad("id must be a UUID");
     }
-    let title_len = e.title.trim().chars().count();
-    if !(1..=500).contains(&title_len) {
-        return bad("title must be 1-500 characters");
-    }
-    if e.notes.chars().count() > 10_000 {
-        return bad("notes must be at most 10000 characters");
-    }
-    if let Some(minutes) = e.reminder
-        && !(0..=4 * 7 * 24 * 60).contains(&minutes)
-    {
-        return bad("reminder must be between 0 minutes and 4 weeks before");
-    }
-    if e.reminder.is_some() != e.remind_at.is_some() {
-        return bad("reminder and remind_at go together");
+    if !e.deleted {
+        check_encrypted(&format!("event {}: data", e.id), &e.data, MAX_DATA_LEN)?;
     }
 
     // Times are compared as instants/dates, not as strings.

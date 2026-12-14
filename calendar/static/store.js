@@ -3,9 +3,18 @@
 // The app only ever reads and writes the local database, so it works offline.
 // Every local change is also put in the "outbox"; sync() sends the outbox to
 // the server and fetches what changed elsewhere since the last sync.
+//
+// End-to-end encryption: the title, notes and reminder setting are encrypted
+// on the way to the server and decrypted on the way back. The server only
+// sees the times. The copy on this device is kept decrypted.
+
+import { encryptJson, decryptJson } from "/e2ee.js";
 
 const DB_NAME = "calendar";
 export const bus = new EventTarget(); // events: "change", "status", "auth-required"
+
+let key = null; // the user's data key (CryptoKey); set before syncing
+export const setKey = (k) => (key = k);
 
 let dbPromise;
 function db() {
@@ -112,7 +121,7 @@ export async function sync() {
       const res = await fetch("/api/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cursor, changes: sent }),
+        body: JSON.stringify({ cursor, changes: await Promise.all(sent.map(encrypt)) }),
       });
       if (res.status === 401) {
         setStatus("auth");
@@ -120,7 +129,8 @@ export async function sync() {
         return;
       }
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
-      await applyServerChanges(await res.json(), sent);
+      const { cursor: next, events } = await res.json();
+      await applyServerChanges(next, await decryptAll(events), sent);
     } while (again);
     setStatus("synced");
   } catch (err) {
@@ -132,7 +142,34 @@ export async function sync() {
   }
 }
 
-function applyServerChanges({ cursor, events: incoming }, sent) {
+const context = (id) => `calendar-event:${id}`;
+
+// What the server gets: times in the clear, everything else encrypted.
+async function encrypt(e) {
+  const { title, notes, reminder, ...clear } = e;
+  if (e.deleted) return { ...clear, remind_at: null, data: "" };
+  return { ...clear, data: await encryptJson(key, { title, notes, reminder }, context(e.id)) };
+}
+
+async function decryptAll(events) {
+  const out = [];
+  for (const { data, ...e } of events) {
+    if (e.deleted) {
+      out.push(e);
+      continue;
+    }
+    try {
+      const { title, notes = "", reminder = null } = await decryptJson(key, data, context(e.id));
+      out.push({ ...e, title, notes, reminder });
+    } catch (err) {
+      console.warn(`event ${e.id} can't be decrypted, skipped:`, err);
+    }
+  }
+  return out;
+}
+
+// Decrypted first: an IndexedDB transaction can't wait for anything else.
+function applyServerChanges(cursor, incoming, sent) {
   return transaction(["events", "outbox", "meta"], "readwrite", (events, outbox, meta) => {
     for (const server of incoming) {
       outbox.get(server.id).onsuccess = (e) => {

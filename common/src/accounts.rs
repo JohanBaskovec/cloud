@@ -1,8 +1,16 @@
-//! User accounts and login sessions, shared by all apps.
+//! User accounts and login sessions, shared by all apps, with end-to-end
+//! encryption keys.
 //!
 //! Every app opens the same accounts database, and the session cookie is set
 //! on the parent domain (`COOKIE_DOMAIN`), so logging in to one app logs you
 //! in to all of them.
+//!
+//! The password never reaches the server. The browser derives two keys from
+//! it (see `static/e2ee.js`): a login key, sent here instead of the password,
+//! and an unlock key that never leaves the device. The user's data key is
+//! stored here only in locked ("wrapped") form, so the server can't decrypt
+//! anything. A recovery key, shown once at registration, can replace a
+//! forgotten password.
 
 use std::sync::Arc;
 
@@ -17,6 +25,7 @@ use axum::{
     routing::{get, post},
 };
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
+use base64ct::{Base64UrlUnpadded, Encoding};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{SqlitePool, migrate::Migrator};
@@ -28,6 +37,11 @@ use crate::{
 
 pub const SESSION_COOKIE: &str = "session";
 const SESSION_DAYS: i64 = 30;
+
+// Sizes (bytes) of the values the browser sends, all base64url-encoded.
+const SALT_LEN: usize = 16;
+const AUTH_KEY_LEN: usize = 32;
+const WRAPPED_KEY_LEN: usize = 12 + 32 + 16; // IV + AES-256 key + GCM tag
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -43,6 +57,9 @@ struct Inner {
     cookie_domain: Option<String>,
     /// Used to keep login timing constant for unknown usernames.
     dummy_hash: String,
+    /// Makes up stable fake salts for unknown usernames, so `/prelogin`
+    /// doesn't reveal which accounts exist.
+    fake_salt_secret: Vec<u8>,
 }
 
 impl Accounts {
@@ -56,11 +73,25 @@ impl Accounts {
             "accounts: secure cookies {cookie_secure}, cookie domain {}",
             cookie_domain.as_deref().unwrap_or("(this host only)")
         );
+
+        // Generated once; INSERT OR IGNORE so two apps starting together agree.
+        let mut secret = [0u8; 32];
+        rand::fill(&mut secret);
+        sqlx::query("INSERT OR IGNORE INTO settings (key, value) VALUES ('fake_salt_secret', ?)")
+            .bind(hex::encode(secret))
+            .execute(&db)
+            .await?;
+        let (secret_hex,): (String,) =
+            sqlx::query_as("SELECT value FROM settings WHERE key = 'fake_salt_secret'")
+                .fetch_one(&db)
+                .await?;
+
         Ok(Accounts(Arc::new(Inner {
             db,
             cookie_secure,
             cookie_domain,
-            dummy_hash: hash_password("dummy-password".into()).await?,
+            dummy_hash: hash_secret("dummy-key".into()).await?,
+            fake_salt_secret: hex::decode(secret_hex)?,
         })))
     }
 
@@ -76,31 +107,39 @@ impl Accounts {
         }
         cookie
     }
+
+    fn fake_salt(&self, username: &str) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(&self.0.fake_salt_secret);
+        hasher.update(username.trim().to_lowercase().as_bytes());
+        Base64UrlUnpadded::encode_string(&hasher.finalize()[..SALT_LEN])
+    }
 }
 
-/// `/register`, `/login`, `/logout`, `/me`: nest it under `/api` in each app.
+/// Nest under `/api` in each app.
 pub fn router<S>() -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
     Accounts: FromRef<S>,
 {
     Router::new()
+        .route("/prelogin", post(prelogin))
         .route("/register", post(register))
         .route("/login", post(login))
         .route("/logout", post(logout))
         .route("/me", get(me))
+        .route("/recover/start", post(recover_start))
+        .route("/recover/finish", post(recover_finish))
 }
 
-#[derive(Deserialize)]
-struct Credentials {
-    username: String,
-    password: String,
-}
-
+/// Returned after login and by `/me`: everything a device needs to unlock the
+/// data key with the password. The wrapped key is useless without it.
 #[derive(Serialize)]
 struct Me {
     id: i64,
     username: String,
+    salt: String,
+    wrapped_key: String,
 }
 
 /// A logged-in user. Use it as a handler argument to require authentication:
@@ -133,21 +172,64 @@ where
     }
 }
 
+// ---- Handlers ----
+
+#[derive(Deserialize)]
+struct Prelogin {
+    username: String,
+}
+
+/// Step 1 of logging in: the salt the browser needs to derive its keys.
+/// Unknown usernames get a fake but stable salt, so nothing is revealed.
+async fn prelogin(
+    State(accounts): State<Accounts>,
+    Json(req): Json<Prelogin>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT salt FROM users WHERE username = ? AND salt != ''")
+        .bind(req.username.trim())
+        .fetch_optional(&accounts.0.db)
+        .await?;
+    let salt = row.map(|(s,)| s).unwrap_or_else(|| accounts.fake_salt(&req.username));
+    Ok(Json(serde_json::json!({ "salt": salt })))
+}
+
+#[derive(Deserialize)]
+struct Register {
+    username: String,
+    salt: String,
+    auth_key: String,
+    wrapped_key: String,
+    recovery_auth: String,
+    recovery_wrapped_key: String,
+}
+
 async fn register(
     State(accounts): State<Accounts>,
     jar: CookieJar,
-    Json(creds): Json<Credentials>,
+    Json(req): Json<Register>,
 ) -> Result<(CookieJar, Json<Me>), AppError> {
-    let username = creds.username.trim().to_string();
+    let username = req.username.trim().to_string();
     validate_username(&username)?;
-    validate_password(&creds.password)?;
+    check_b64("salt", &req.salt, SALT_LEN)?;
+    check_b64("auth_key", &req.auth_key, AUTH_KEY_LEN)?;
+    check_b64("wrapped_key", &req.wrapped_key, WRAPPED_KEY_LEN)?;
+    check_b64("recovery_auth", &req.recovery_auth, AUTH_KEY_LEN)?;
+    check_b64("recovery_wrapped_key", &req.recovery_wrapped_key, WRAPPED_KEY_LEN)?;
 
-    let password_hash = hash_password(creds.password).await?;
-    let result = sqlx::query("INSERT INTO users (username, password_hash) VALUES (?, ?)")
-        .bind(&username)
-        .bind(&password_hash)
-        .execute(&accounts.0.db)
-        .await;
+    let auth_hash = hash_secret(req.auth_key).await?;
+    let recovery_auth_hash = hash_secret(req.recovery_auth).await?;
+    let result = sqlx::query(
+        "INSERT INTO users (username, auth_hash, salt, wrapped_key, recovery_auth_hash, recovery_wrapped_key)
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&username)
+    .bind(&auth_hash)
+    .bind(&req.salt)
+    .bind(&req.wrapped_key)
+    .bind(&recovery_auth_hash)
+    .bind(&req.recovery_wrapped_key)
+    .execute(&accounts.0.db)
+    .await;
     let id = match result {
         Ok(r) => r.last_insert_rowid(),
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
@@ -157,38 +239,59 @@ async fn register(
     };
 
     let jar = start_session(&accounts, jar, id).await?;
-    Ok((jar, Json(Me { id, username })))
+    Ok((jar, Json(Me { id, username, salt: req.salt, wrapped_key: req.wrapped_key })))
+}
+
+#[derive(Deserialize)]
+struct Login {
+    username: String,
+    auth_key: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct UserRow {
+    id: i64,
+    username: String,
+    auth_hash: String,
+    salt: String,
+    wrapped_key: String,
+    recovery_auth_hash: String,
+    recovery_wrapped_key: String,
+}
+
+async fn find_user(accounts: &Accounts, username: &str) -> Result<Option<UserRow>, AppError> {
+    Ok(sqlx::query_as(
+        "SELECT id, username, auth_hash, salt, wrapped_key, recovery_auth_hash, recovery_wrapped_key
+         FROM users WHERE username = ? AND salt != ''",
+    )
+    .bind(username.trim())
+    .fetch_optional(&accounts.0.db)
+    .await?)
+}
+
+/// Check `secret` against `stored_hash`. If there's no such user, check
+/// against a dummy hash anyway, so the response time doesn't reveal which
+/// usernames exist.
+async fn verify(accounts: &Accounts, secret: String, stored_hash: Option<&str>) -> Result<bool, AppError> {
+    let ok = verify_secret(secret, stored_hash.unwrap_or(&accounts.0.dummy_hash).to_string()).await?;
+    Ok(ok && stored_hash.is_some())
 }
 
 async fn login(
     State(accounts): State<Accounts>,
     jar: CookieJar,
-    Json(creds): Json<Credentials>,
+    Json(req): Json<Login>,
 ) -> Result<(CookieJar, Json<Me>), AppError> {
-    let row: Option<(i64, String, String)> =
-        sqlx::query_as("SELECT id, username, password_hash FROM users WHERE username = ?")
-            .bind(creds.username.trim())
-            .fetch_optional(&accounts.0.db)
-            .await?;
-
-    // If the user doesn't exist, still verify against a dummy hash so the
-    // response time doesn't reveal which usernames exist.
-    let (user, stored_hash) = match row {
-        Some((id, username, hash)) => (Some((id, username)), hash),
-        None => (None, accounts.0.dummy_hash.clone()),
-    };
-    let password_ok = verify_password(creds.password, stored_hash).await?;
-
-    match user {
-        Some((id, username)) if password_ok => {
-            sqlx::query("DELETE FROM sessions WHERE expires_at <= unixepoch()")
-                .execute(&accounts.0.db)
-                .await?;
-            let jar = start_session(&accounts, jar, id).await?;
-            Ok((jar, Json(Me { id, username })))
-        }
-        _ => Err(AppError::InvalidCredentials),
+    let user = find_user(&accounts, &req.username).await?;
+    if !verify(&accounts, req.auth_key, user.as_ref().map(|u| u.auth_hash.as_str())).await? {
+        return Err(AppError::InvalidCredentials);
     }
+    let user = user.expect("verified");
+    sqlx::query("DELETE FROM sessions WHERE expires_at <= unixepoch()")
+        .execute(&accounts.0.db)
+        .await?;
+    let jar = start_session(&accounts, jar, user.id).await?;
+    Ok((jar, Json(Me { id: user.id, username: user.username, salt: user.salt, wrapped_key: user.wrapped_key })))
 }
 
 async fn logout(State(accounts): State<Accounts>, jar: CookieJar) -> Result<CookieJar, AppError> {
@@ -202,9 +305,78 @@ async fn logout(State(accounts): State<Accounts>, jar: CookieJar) -> Result<Cook
     Ok(jar.remove(accounts.session_cookie(String::new())))
 }
 
-async fn me(user: AuthUser) -> Json<Me> {
-    Json(Me { id: user.id, username: user.username })
+/// Also used by a device that is logged in (shared cookie) but doesn't have
+/// the data key yet: it unlocks it with the password, locally.
+async fn me(State(accounts): State<Accounts>, user: AuthUser) -> Result<Json<Me>, AppError> {
+    let (salt, wrapped_key): (String, String) =
+        sqlx::query_as("SELECT salt, wrapped_key FROM users WHERE id = ?")
+            .bind(user.id)
+            .fetch_one(&accounts.0.db)
+            .await?;
+    Ok(Json(Me { id: user.id, username: user.username, salt, wrapped_key }))
 }
+
+#[derive(Deserialize)]
+struct RecoverStart {
+    username: String,
+    recovery_auth: String,
+}
+
+/// Forgotten password, step 1: prove you have the recovery key, get the data
+/// key locked by it (only the recovery key can unlock it).
+async fn recover_start(
+    State(accounts): State<Accounts>,
+    Json(req): Json<RecoverStart>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let user = find_user(&accounts, &req.username).await?;
+    if !verify(&accounts, req.recovery_auth, user.as_ref().map(|u| u.recovery_auth_hash.as_str())).await? {
+        return Err(AppError::InvalidRecovery);
+    }
+    Ok(Json(serde_json::json!({ "recovery_wrapped_key": user.expect("verified").recovery_wrapped_key })))
+}
+
+#[derive(Deserialize)]
+struct RecoverFinish {
+    username: String,
+    recovery_auth: String,
+    salt: String,
+    auth_key: String,
+    wrapped_key: String,
+}
+
+/// Step 2: set the new password (new salt, login key, and the same data key
+/// locked by the new password). Logs out all other sessions.
+async fn recover_finish(
+    State(accounts): State<Accounts>,
+    jar: CookieJar,
+    Json(req): Json<RecoverFinish>,
+) -> Result<(CookieJar, Json<Me>), AppError> {
+    check_b64("salt", &req.salt, SALT_LEN)?;
+    check_b64("auth_key", &req.auth_key, AUTH_KEY_LEN)?;
+    check_b64("wrapped_key", &req.wrapped_key, WRAPPED_KEY_LEN)?;
+    let user = find_user(&accounts, &req.username).await?;
+    if !verify(&accounts, req.recovery_auth, user.as_ref().map(|u| u.recovery_auth_hash.as_str())).await? {
+        return Err(AppError::InvalidRecovery);
+    }
+    let user = user.expect("verified");
+
+    let auth_hash = hash_secret(req.auth_key).await?;
+    let mut tx = accounts.0.db.begin().await?;
+    sqlx::query("UPDATE users SET auth_hash = ?, salt = ?, wrapped_key = ? WHERE id = ?")
+        .bind(&auth_hash)
+        .bind(&req.salt)
+        .bind(&req.wrapped_key)
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(user.id).execute(&mut *tx).await?;
+    tx.commit().await?;
+
+    let jar = start_session(&accounts, jar, user.id).await?;
+    Ok((jar, Json(Me { id: user.id, username: user.username, salt: req.salt, wrapped_key: req.wrapped_key })))
+}
+
+// ---- Helpers ----
 
 async fn start_session(accounts: &Accounts, jar: CookieJar, user_id: i64) -> Result<CookieJar, AppError> {
     let mut bytes = [0u8; 32];
@@ -228,10 +400,10 @@ fn hash_token(token: &str) -> String {
 }
 
 /// Argon2 is deliberately slow, so run it off the async worker threads.
-async fn hash_password(password: String) -> Result<String, AppError> {
+async fn hash_secret(secret: String) -> Result<String, AppError> {
     tokio::task::spawn_blocking(move || {
         Argon2::default()
-            .hash_password(password.as_bytes())
+            .hash_password(secret.as_bytes())
             .map(|h| h.to_string())
             .map_err(|e| AppError::Internal(format!("hashing failed: {e}")))
     })
@@ -239,14 +411,21 @@ async fn hash_password(password: String) -> Result<String, AppError> {
     .map_err(|e| AppError::Internal(e.to_string()))?
 }
 
-async fn verify_password(password: String, stored_hash: String) -> Result<bool, AppError> {
+async fn verify_secret(secret: String, stored_hash: String) -> Result<bool, AppError> {
     tokio::task::spawn_blocking(move || {
         let parsed = PasswordHash::new(&stored_hash)
             .map_err(|e| AppError::Internal(format!("bad stored hash: {e}")))?;
-        Ok(Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
+        Ok(Argon2::default().verify_password(secret.as_bytes(), &parsed).is_ok())
     })
     .await
     .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+fn check_b64(name: &str, value: &str, len: usize) -> Result<(), AppError> {
+    match Base64UrlUnpadded::decode_vec(value) {
+        Ok(bytes) if bytes.len() == len => Ok(()),
+        _ => Err(AppError::BadRequest(format!("{name} must be {len} bytes, base64url"))),
+    }
 }
 
 fn validate_username(username: &str) -> Result<(), AppError> {
@@ -260,13 +439,5 @@ fn validate_username(username: &str) -> Result<(), AppError> {
         Err(AppError::BadRequest(
             "username must be 3-32 characters: letters, digits, _ - .".into(),
         ))
-    }
-}
-
-fn validate_password(password: &str) -> Result<(), AppError> {
-    if (8..=128).contains(&password.chars().count()) {
-        Ok(())
-    } else {
-        Err(AppError::BadRequest("password must be 8-128 characters".into()))
     }
 }

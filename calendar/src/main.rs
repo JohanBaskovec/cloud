@@ -94,6 +94,9 @@ const ASSETS: &[Asset] = &[
     asset!("icon.svg", "image/svg+xml"),
     asset!("icon-192.png", "image/png"),
     asset!("icon-512.png", "image/png"),
+    // Shared with the other apps.
+    Asset { name: "auth.js", content_type: "text/javascript; charset=utf-8", body: common::assets::AUTH_JS },
+    Asset { name: "e2ee.js", content_type: "text/javascript; charset=utf-8", body: common::assets::E2EE_JS },
 ];
 
 /// Hash of all frontend files. The service worker embeds it, so any change to

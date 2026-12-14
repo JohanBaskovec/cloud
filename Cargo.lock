@@ -393,6 +393,7 @@ dependencies = [
  "argon2",
  "axum",
  "axum-extra",
+ "base64ct",
  "hex",
  "rand",
  "serde",
@@ -2658,6 +2659,7 @@ dependencies = [
  "tokio",
  "tower-http 0.7.1",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

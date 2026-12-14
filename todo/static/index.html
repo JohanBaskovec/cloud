@@ -5,35 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Todo</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/style.css?v=2">
-  <script src="/app.js?v=2" defer></script>
+  <link rel="stylesheet" href="/style.css?v=3">
+  <script type="module" src="/app.js?v=3"></script>
 </head>
 <body>
   <main>
-    <h1>Todo</h1>
+    <p id="loading" class="hint">Loading…</p>
 
-    <section id="auth-view" hidden>
-      <form id="auth-form" novalidate>
-        <label>Username <input name="username" autocomplete="username" required></label>
-        <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-        <div class="row">
-          <button type="submit" data-action="login">Log in</button>
-          <button type="submit" data-action="register" class="secondary">Create account</button>
-        </div>
-      </form>
-    </section>
+    <section id="auth-view" hidden></section>
 
     <section id="todo-view" hidden>
+      <h1>Todo</h1>
       <p class="row between">
         <span>Logged in as <strong id="username"></strong></span>
         <button id="logout" class="secondary">Log out</button>
       </p>
       <form id="new-todo" class="row" novalidate>
-        <input name="title" placeholder="What needs doing?" maxlength="500" required autofocus>
+        <input name="title" placeholder="What needs doing?" maxlength="500" autocomplete="off">
         <button type="submit">Add</button>
       </form>
       <ul id="todos"></ul>
-      <p class="hint">Double-click a todo to edit it.</p>
+      <p class="hint">Double-click a todo to edit it. 🔒 End-to-end encrypted.</p>
     </section>
 
     <p id="error" role="alert"></p>

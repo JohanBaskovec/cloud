@@ -1,5 +1,6 @@
-import * as store from "./store.js";
-import * as v from "./views.js";
+import * as auth from "/auth.js";
+import * as store from "/store.js";
+import * as v from "/views.js";
 
 const $ = (sel) => document.querySelector(sel);
 const viewRoot = $("#view");
@@ -396,49 +397,37 @@ $("#logout").onclick = async () => {
     await api("POST", "/push/unsubscribe", { endpoint: sub.endpoint }).catch(() => {});
     await sub.unsubscribe().catch(() => {});
   }
-  await api("POST", "/logout").catch(() => {}); // offline: the session stays valid on the server
+  await auth.logout(); // ends the session for all apps, forgets the key here
   await store.clearAll();
   state.user = null;
   menu.close();
   showLogin();
 };
 
-// ---- Login ----
+// ---- Login (shared with the other apps, see /auth.js) ----
 
-function showLogin(message = "") {
-  $("#app").hidden = true;
-  $("#login-view").hidden = false;
-  $("#login-error").textContent = message;
+let loggingIn = null;
+function showLogin() {
+  loggingIn ??= (async () => {
+    $("#app").hidden = true;
+    await loggedIn(await auth.ensureSession($("#login-view"), "Calendar"));
+  })().finally(() => (loggingIn = null));
+  return loggingIn;
 }
 
-$("#login-form").onsubmit = async (e) => {
-  e.preventDefault();
-  const action = e.submitter?.dataset.action ?? "login";
-  const data = new FormData(e.target);
-  const username = data.get("username").trim();
-  const password = data.get("password");
-  if (!username || !password) return ($("#login-error").textContent = "Please enter a username and a password.");
-  try {
-    const me = await api("POST", "/" + action, { username, password });
-    e.target.reset();
-    await loggedIn(me);
-  } catch (err) {
-    $("#login-error").textContent = err.message;
-  }
-};
+store.bus.addEventListener("auth-required", showLogin);
 
-store.bus.addEventListener("auth-required", () => showLogin("Your session has expired. Please log in again."));
-
-async function loggedIn(me) {
+async function loggedIn({ me, key }) {
   const previous = await store.getMeta("user");
   if (previous && previous.id !== me.id) await store.clearAll(); // another account's data
-  await store.setMeta("user", me);
-  start(me);
+  await store.setMeta("user", { id: me.id, username: me.username });
+  start(me, key);
 }
 
 let started = false;
-function start(user) {
+function start(user, key) {
   state.user = user;
+  store.setKey(key);
   $("#login-view").hidden = true;
   $("#app").hidden = false;
   readHash();
@@ -466,12 +455,9 @@ function registerServiceWorker() {
 async function boot() {
   registerServiceWorker();
   readHash();
-  const user = await store.getMeta("user");
-  if (user) return start(user); // works offline; sync will notice an expired session
-  try {
-    await loggedIn(await api("GET", "/me")); // already logged in via another app
-  } catch (err) {
-    showLogin(err.offline ? "You're offline. Connect to the internet to log in." : "");
-  }
+  // Unlocked before on this device: works offline; sync notices an expired session.
+  const session = await auth.cachedSession();
+  if (session) return loggedIn(session);
+  showLogin();
 }
 boot();

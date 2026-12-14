@@ -4,7 +4,7 @@
 
 const CACHE = "calendar-__VERSION__";
 const FILES = [
-  "/", "/style.css", "/app.js", "/store.js", "/views.js",
+  "/", "/style.css", "/app.js", "/store.js", "/views.js", "/auth.js", "/e2ee.js",
   "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png",
 ];
 
@@ -53,16 +53,63 @@ function describe(data) {
   return `${day}${time.format(start)} – ${time.format(new Date(data.end))}`;
 }
 
+// The server can't read event titles (end-to-end encryption). The reminder
+// carries the encrypted data, which is decrypted here with the key this
+// device unlocked (see e2ee.js); if it was too big to send, the title comes
+// from this device's own copy of the calendar.
+
+function idbGet(dbName, store, key) {
+  return new Promise((resolve) => {
+    const req = indexedDB.open(dbName);
+    req.onupgradeneeded = () => req.transaction.abort(); // doesn't exist: don't create it
+    req.onerror = () => resolve(undefined);
+    req.onsuccess = () => {
+      const db = req.result;
+      try {
+        const get = db.transaction(store).objectStore(store).get(key);
+        get.onsuccess = () => resolve(get.result);
+        get.onerror = () => resolve(undefined);
+      } catch {
+        resolve(undefined);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
+
+// Same format as e2ee.js decryptJson: "v1." + base64url(iv | ciphertext).
+async function decryptTitle(text, id) {
+  const session = await idbGet("keys", "keys", "session");
+  if (!session || !text?.startsWith("v1.")) return null;
+  const b64 = text.slice(3).replace(/-/g, "+").replace(/_/g, "/");
+  const bytes = Uint8Array.from(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)), (c) => c.charCodeAt(0));
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: bytes.slice(0, 12), additionalData: new TextEncoder().encode(`calendar-event:${id}`) },
+    session.key, bytes.slice(12));
+  return JSON.parse(new TextDecoder().decode(plain)).title;
+}
+
+async function reminderTitle(data) {
+  if (!data.id) return null;
+  try {
+    return (await decryptTitle(data.data, data.id)) ?? (await idbGet("calendar", "events", data.id))?.title;
+  } catch {
+    return (await idbGet("calendar", "events", data.id))?.title;
+  }
+}
+
 self.addEventListener("push", (event) => {
   const data = event.data?.json() ?? {};
   const url = data.id ? `/#day/${ymd(localStart(data))}` : "/";
   event.waitUntil(
-    self.registration.showNotification(data.title ?? "Calendar", {
-      body: data.body ?? describe(data),
-      tag: data.id, // a re-sent reminder replaces the old one
-      icon: "/icon-192.png",
-      data: { url },
-    }),
+    reminderTitle(data).then((title) =>
+      self.registration.showNotification(data.title ?? title ?? "Calendar reminder", {
+        body: data.body ?? describe(data),
+        tag: data.id, // a re-sent reminder replaces the old one
+        icon: "/icon-192.png",
+        data: { url },
+      })),
   );
 });
 

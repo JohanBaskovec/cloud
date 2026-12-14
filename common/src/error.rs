@@ -13,6 +13,8 @@ pub enum AppError {
     Unauthorized,
     #[error("invalid username or password")]
     InvalidCredentials,
+    #[error("invalid username or recovery key")]
+    InvalidRecovery,
     #[error("{0}")]
     BadRequest(String),
     #[error("{0}")]
@@ -28,7 +30,7 @@ pub enum AppError {
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = match &self {
-            AppError::Unauthorized | AppError::InvalidCredentials => StatusCode::UNAUTHORIZED,
+            AppError::Unauthorized | AppError::InvalidCredentials | AppError::InvalidRecovery => StatusCode::UNAUTHORIZED,
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
             AppError::Conflict(_) => StatusCode::CONFLICT,
             AppError::NotFound => StatusCode::NOT_FOUND,

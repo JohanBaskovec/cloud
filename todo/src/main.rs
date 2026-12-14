@@ -43,6 +43,8 @@ async fn main() -> Result<(), BoxError> {
         .route("/", get(index))
         .route("/app.js", get(app_js))
         .route("/style.css", get(style_css))
+        .route("/auth.js", get(auth_js))
+        .route("/e2ee.js", get(e2ee_js))
         .nest("/api", api)
         .layer(TraceLayer::new_for_http())
         .with_state(AppState { db, accounts });
@@ -59,4 +61,10 @@ async fn app_js() -> Response {
 }
 async fn style_css() -> Response {
     server::static_file("text/css; charset=utf-8", include_bytes!("../static/style.css"))
+}
+async fn auth_js() -> Response {
+    server::static_file("text/javascript; charset=utf-8", common::assets::AUTH_JS)
+}
+async fn e2ee_js() -> Response {
+    server::static_file("text/javascript; charset=utf-8", common::assets::E2EE_JS)
 }

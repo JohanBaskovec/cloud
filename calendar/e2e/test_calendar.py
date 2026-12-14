@@ -1,11 +1,12 @@
-"""Browser end-to-end test for the calendar: views, editing, offline use and
-sync between two devices.
+"""Browser end-to-end test for the calendar: views, editing, offline use,
+sync between two devices, and end-to-end encryption.
 
 Usage: [BROWSER=firefox] python test_calendar.py http://localhost:3998
 Creates a random e2e-* user (delete it afterwards when run against production).
 """
 
 import datetime as dt
+import json
 import os
 import secrets
 import sys
@@ -34,8 +35,12 @@ def login(page, action="Log in"):
     page.goto(BASE)
     page.fill("[name=username]", USER)
     page.fill("[name=password]", PASSWORD)
-    page.click(f"text={action}")
-    expect(page.locator("#app")).to_be_visible()
+    page.get_by_role("button", name=action, exact=True).click()
+    if action == "Create account":
+        expect(page.locator(".recovery-key")).to_be_visible(timeout=20_000)
+        page.check("[name=saved]")
+        page.get_by_role("button", name="Continue").click()
+    expect(page.locator("#app")).to_be_visible(timeout=20_000)
 
 
 def new_event(page, title, start, end, all_day=False):
@@ -58,12 +63,20 @@ def at(hour, minute=0, day=TODAY):
     return dt.datetime.combine(day, dt.time(hour, minute))
 
 
-def server_titles(playwright, context):
-    """Ask the server directly (not the page) what it has."""
+SECRETS = ["Dentist", "Call", "Gym", "Holiday", "Bring the X-rays", PASSWORD]
+
+
+def server_events(playwright, context):
+    """Ask the server directly (not the page) what it has. It must not be able
+    to read any title or note: only times and encrypted blobs."""
     api = playwright.request.new_context(base_url=BASE, storage_state=context.storage_state())
-    data = api.post("/api/sync", data={"cursor": 0}).json()
+    raw = api.post("/api/sync", data={"cursor": 0}).text()
     api.dispose()
-    return sorted(e["title"] for e in data["events"])
+    for secret in SECRETS:
+        assert secret not in raw, f"server knows {secret!r}: {raw}"
+    events = json.loads(raw)["events"]
+    assert all(e["data"].startswith("v1.") and "title" not in e for e in events), events
+    return sorted((e["start"], e["end"]) for e in events)
 
 
 def wait_synced(page):
@@ -91,6 +104,9 @@ with sync_playwright() as p:
     step("day view is a 24-hour grid, midnight to midnight")
 
     new_event(a, "Dentist", at(10), at(11))
+    a.locator(".tg-event", has_text="Dentist").click()
+    a.fill("[name=notes]", "Bring the X-rays")
+    a.click("#editor button[type=submit]")
     expect(a.locator(".tg-event", has_text="Dentist")).to_be_visible()
     new_event(a, "Call", at(10, 30), at(11, 30))
     widths = [a.locator(".tg-event", has_text=t).evaluate("e => e.offsetWidth") for t in ("Dentist", "Call")]
@@ -107,8 +123,9 @@ with sync_playwright() as p:
     step("tapping an empty slot starts a new event at that hour")
 
     wait_synced(a)
-    assert server_titles(p, phone) == ["Call", "Dentist", "Gym"], server_titles(p, phone)
-    step("events reach the server")
+    times = server_events(p, phone)
+    assert len(times) == 3 and times[0][0].endswith("Z"), times
+    step("events reach the server, encrypted: it only sees their times")
 
     # ---- Offline ----
     phone.set_offline(True)
@@ -131,8 +148,9 @@ with sync_playwright() as p:
     phone.set_offline(False)
     a.evaluate("dispatchEvent(new Event('online'))")  # what the browser fires on reconnect
     wait_synced(a)
-    assert server_titles(p, phone) == ["Call", "Dentist (moved)", "Gym", "Holiday"], server_titles(p, phone)
-    step("back online: changes sync automatically")
+    times = server_events(p, phone)
+    assert len(times) == 4 and (str(TODAY), str(TODAY + dt.timedelta(days=3))) in times, times
+    step("back online: changes sync automatically")  # all-day end is exclusive
 
     # ---- Device B: a laptop with the same account ----
     laptop = browser.new_context(viewport={"width": 1280, "height": 900})
@@ -142,7 +160,24 @@ with sync_playwright() as p:
     b.click("[data-view=week]")
     expect(b.locator(".tg-event", has_text="Dentist (moved)")).to_be_visible()
     expect(b.locator(".tg-allday .chip", has_text="Holiday").first).to_be_visible()
-    step("second device sees everything")
+    b.locator(".tg-event", has_text="Dentist (moved)").click()
+    expect(b.locator("[name=notes]")).to_have_value("Bring the X-rays")
+    b.click("#cancel-event")
+    step("second device decrypts everything, notes included")
+
+    # A device already logged in (e.g. via the todo app) only needs to unlock.
+    tablet = browser.new_context(viewport={"width": 800, "height": 900})
+    tablet.add_cookies(laptop.cookies())
+    c = tablet.new_page()
+    watch(c, "tablet")
+    c.goto(BASE)
+    expect(c.get_by_role("button", name="Unlock")).to_be_visible()
+    c.fill("[name=password]", PASSWORD)
+    c.get_by_role("button", name="Unlock").click()
+    c.click("[data-view=week]")
+    expect(c.locator(".tg-event", has_text="Call")).to_be_visible(timeout=20_000)
+    tablet.close()
+    step("logged in without the key: unlock with the password")
 
     b.locator(".tg-event", has_text="Gym").click()
     b.once("dialog", lambda d: d.accept())  # "Delete ...?" confirmation
@@ -179,7 +214,13 @@ with sync_playwright() as p:
           c.onsuccess = () => r(c.result); };
       })""")
     assert stored == 0, stored
-    step("logout clears the device's local copy")
+    key = b.evaluate("""() => new Promise(r => {
+        const q = indexedDB.open('keys'); q.onsuccess = () => {
+          const g = q.result.transaction('keys').objectStore('keys').get('session');
+          g.onsuccess = () => r(g.result === undefined); };
+      })""")
+    assert key, "key still stored after logout"
+    step("logout clears the device's local copy and its key")
 
     browser.close()
 
