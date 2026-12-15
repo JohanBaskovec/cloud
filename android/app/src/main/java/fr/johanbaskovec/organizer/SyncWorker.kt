@@ -18,12 +18,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result {
         val app = applicationContext as App
         app.repository.open()
-        if (app.repository.session.value == null) return Result.success()
-        val ok = app.repository.sync()
-        if (app.repository.session.value == null && app.repository.loggedOutNotice.value.isNotEmpty()) {
+        app.calendar.open()
+        app.notes.open()
+        if (app.account.session.value == null) return Result.success()
+        val ok = app.syncAll()
+        if (app.account.session.value == null && app.account.loggedOutNotice.value.isNotEmpty()) {
             app.reminders.showLoggedOut()
         }
-        app.reminders.update(app.repository)
+        app.updateReminders()
         return if (ok || runAttemptCount >= 5) Result.success() else Result.retry()
     }
 

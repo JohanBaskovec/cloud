@@ -19,7 +19,7 @@ class ReminderReceiver : BroadcastReceiver() {
                     app.reminders.cancel(id)
                     app.repository.editTodo(id) { it.copy(done = true) }
                 }
-                app.reminders.update(app.repository)
+                app.updateReminders()
             } finally {
                 result.finish()
             }

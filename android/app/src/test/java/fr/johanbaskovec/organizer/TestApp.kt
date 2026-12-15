@@ -1,8 +1,11 @@
 package fr.johanbaskovec.organizer
 
 import androidx.work.testing.WorkManagerTestInitHelper
+import fr.johanbaskovec.organizer.data.Account
 import fr.johanbaskovec.organizer.data.Api
+import fr.johanbaskovec.organizer.data.CalendarRepository
 import fr.johanbaskovec.organizer.data.LocalDb
+import fr.johanbaskovec.organizer.data.NotesRepository
 import fr.johanbaskovec.organizer.data.Session
 import fr.johanbaskovec.organizer.data.SessionStore
 import fr.johanbaskovec.organizer.data.TodoRepository
@@ -16,8 +19,10 @@ object PlainVault : Vault {
     override fun open(sealed: ByteArray) = sealed
 }
 
-/** Set by e2e/test_android.py: a local server with an account made on the website. */
+/** Set by e2e/test_android.py: local servers (one accounts database) with an account made on the websites. */
 val serverUrl: String? = System.getenv("TODO_URL")
+val calendarUrl: String? = System.getenv("CALENDAR_URL")
+val notesUrl: String? = System.getenv("NOTES_URL")
 
 class TestApp : App() {
     companion object {
@@ -30,9 +35,11 @@ class TestApp : App() {
         if (offline) throw IOException("airplane mode") else chain.proceed(chain.request())
     }.build()
 
-    override val repository by lazy {
-        TodoRepository(LocalDb(this), Api(serverUrl ?: "http://localhost:1", http), SessionStore(this, PlainVault), onChange = ::todosChanged)
-    }
+    private fun api(url: String?) = Api(url ?: "http://localhost:1", http)
+    override val account by lazy { Account(api(serverUrl), SessionStore(this, PlainVault)) }
+    override val repository by lazy { TodoRepository(LocalDb(this), api(serverUrl), account, onChange = ::todosChanged) }
+    override val calendar by lazy { CalendarRepository(LocalDb(this, "calendar.db"), api(calendarUrl), account, onChange = ::eventsChanged) }
+    override val notes by lazy { NotesRepository(LocalDb(this, "notes.db"), api(notesUrl), account, onChange = ::notesChanged) }
 
     override fun onCreate() {
         WorkManagerTestInitHelper.initializeTestWorkManager(this)

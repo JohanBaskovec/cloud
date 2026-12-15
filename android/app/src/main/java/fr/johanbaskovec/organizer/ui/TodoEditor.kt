@@ -145,11 +145,11 @@ fun TodoForm(todo: Todo, lists: List<TodoList>, onDelete: () -> Unit, onSave: (T
 }
 
 @Composable
-private fun Label(text: String) =
+internal fun Label(text: String) =
     Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-private fun <T> Choice(choices: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+internal fun <T> Choice(choices: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     androidx.compose.foundation.layout.Box {
         OutlinedButton({ open = true }, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small) {
@@ -164,7 +164,7 @@ private fun <T> Choice(choices: List<Pair<T, String>>, selected: T, onSelect: (T
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DateDialog(initial: LocalDate, onClose: () -> Unit, onPick: (LocalDate) -> Unit) {
+internal fun DateDialog(initial: LocalDate, onClose: () -> Unit, onPick: (LocalDate) -> Unit) {
     // The picker counts in UTC days.
     val state = rememberDatePickerState(initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
     DatePickerDialog(
@@ -181,7 +181,7 @@ private fun DateDialog(initial: LocalDate, onClose: () -> Unit, onPick: (LocalDa
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TimeDialog(initial: LocalTime, onClose: () -> Unit, onPick: (LocalTime) -> Unit) {
+internal fun TimeDialog(initial: LocalTime, onClose: () -> Unit, onPick: (LocalTime) -> Unit) {
     val state = rememberTimePickerState(initial.hour, initial.minute)
     AlertDialog(
         onClose,

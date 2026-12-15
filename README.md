@@ -9,8 +9,8 @@ A Cargo workspace with small Rust web apps that share one user account system.
 | `calendar/` | Offline-first calendar (installable app), repeating events, push reminders | 3001 | https://calendar.johanbaskovec.fr |
 | `notes/`    | Offline-first Markdown notes (installable app), live preview, pins, #tags | 3002 | https://notes.johanbaskovec.fr    |
 
-`android/` is a native Android app for the same accounts and data (todos for
-now); see [android/README.md](android/README.md).
+`android/` is a native Android app for the same accounts and data (todos,
+calendar and notes); see [android/README.md](android/README.md).
 
 The personal website on https://johanbaskovec.fr (port 3003) is a separate
 project: https://github.com/JohanBaskovec/personal_website_terminal. Its nginx
@@ -121,4 +121,4 @@ Against production they create random `e2e-*` users; delete them afterwards.
     /root/e2e-venv/bin/python calendar/e2e/test_reminders.py target/debug/calendar   # local, fake push service
     /root/e2e-venv/bin/python todo/e2e/test_reminders.py target/debug/todo           # local, fake push service
     [BROWSER=firefox] /root/e2e-venv/bin/python todo/e2e/test_migration.py target/debug/todo   # local, old-format database
-    ANDROID_HOME=/opt/android-sdk /root/e2e-venv/bin/python -I android/e2e/test_android.py   # Android app against a local server
+    ANDROID_HOME=/opt/android-sdk /root/e2e-venv/bin/python -I android/e2e/test_android.py   # Android app against local servers

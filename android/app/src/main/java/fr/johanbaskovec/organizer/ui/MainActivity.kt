@@ -18,7 +18,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import fr.johanbaskovec.organizer.reminders.Reminders
 import kotlinx.coroutines.delay
+import java.time.LocalDate
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -43,6 +45,8 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 model.refreshPermission()
                 model.repository.open()
+                model.calendar.open()
+                model.notes.open()
                 while (true) {
                     model.sync()
                     delay(60_000)
@@ -53,11 +57,11 @@ class MainActivity : ComponentActivity() {
             OrganizerTheme {
                 Surface(color = MaterialTheme.colorScheme.background) {
                     val data by model.repository.data.collectAsStateWithLifecycle()
-                    val session by model.repository.session.collectAsStateWithLifecycle()
+                    val session by model.account.session.collectAsStateWithLifecycle()
                     when {
                         !data.loaded -> Unit // a few milliseconds
                         session == null -> LoginScreen(model)
-                        else -> TodoScreen(model, data, session!!.username, ::allowNotifications)
+                        else -> MainScreen(model, data, session!!.username, ::allowNotifications)
                     }
                 }
             }
@@ -69,9 +73,17 @@ class MainActivity : ComponentActivity() {
         openFrom(intent)
     }
 
-    /** A reminder was tapped: open its list. */
+    /** A reminder was tapped: open its list, or the event's day. */
     private fun openFrom(intent: Intent) {
-        if (intent.action == Intent.ACTION_VIEW) intent.data?.schemeSpecificPart?.let(model::openList)
+        val data = intent.data?.takeIf { intent.action == Intent.ACTION_VIEW } ?: return
+        val target = data.schemeSpecificPart ?: return
+        if (data.scheme == Reminders.DAY_SCHEME) {
+            runCatching { LocalDate.parse(target) }.getOrNull()?.let { model.day.value = it }
+            model.openTab(Tab.CALENDAR)
+        } else {
+            model.openList(target)
+            model.openTab(Tab.TODOS)
+        }
     }
 
     private fun allowNotifications(banner: Boolean) {

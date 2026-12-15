@@ -6,12 +6,14 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /**
- * This device's copy of the todos and lists (decrypted, in the app's private
+ * This device's copy of an app's data (decrypted, in the app's private
  * storage), and the changes not yet on the server. The app only reads and
- * writes this, so it works offline. All calls block: use them off the main thread.
+ * writes this, so it works offline. One file per app: todo.db, calendar.db,
+ * notes.db. All calls block: use them off the main thread.
  */
 class LocalDb(context: Context, name: String? = "todo.db") : SQLiteOpenHelper(context, name, null, 1) {
-    enum class Kind { TODO, LIST }
+    /** NOTE_CHANGE: a note's change waiting to be sent (notes don't use the outbox, see NotesRepository). */
+    enum class Kind { TODO, LIST, EVENT, NOTE, NOTE_CHANGE }
 
     /** A change to send; [updatedAt] tells whether the record was edited again meanwhile. */
     data class Pending(val kind: Kind, val id: String, val updatedAt: Long)
@@ -50,13 +52,21 @@ class LocalDb(context: Context, name: String? = "todo.db") : SQLiteOpenHelper(co
     fun put(todo: Todo) = put(Kind.TODO, todo.id, json.encodeToString(todo))
     fun put(list: TodoList) = put(Kind.LIST, list.id, json.encodeToString(list))
 
-    private fun records(kind: Kind): List<String> =
+    // ---- Calendar ----
+
+    fun events(): List<CalendarEvent> = records(Kind.EVENT).map { json.decodeFromString<CalendarEvent>(it) }
+    fun event(id: String): CalendarEvent? = record(Kind.EVENT, id)?.let { json.decodeFromString<CalendarEvent>(it) }
+    fun put(event: CalendarEvent) = put(Kind.EVENT, event.id, json.encodeToString(event))
+
+    // ---- Any record, as JSON ----
+
+    fun records(kind: Kind): List<String> =
         strings("SELECT json FROM records WHERE kind = ?", kind.name)
 
-    private fun record(kind: Kind, id: String): String? =
+    fun record(kind: Kind, id: String): String? =
         strings("SELECT json FROM records WHERE kind = ? AND id = ?", kind.name, id).firstOrNull()
 
-    private fun put(kind: Kind, id: String, text: String) =
+    fun put(kind: Kind, id: String, text: String) =
         replace("records", "kind" to kind.name, "id" to id, "json" to text)
 
     fun remove(kind: Kind, id: String) {
@@ -90,6 +100,10 @@ class LocalDb(context: Context, name: String? = "todo.db") : SQLiteOpenHelper(co
 
     fun notified(id: String): String? = strings("SELECT reminder FROM notified WHERE id = ?", id).firstOrNull()
     fun setNotified(id: String, reminder: String) = replace("notified", "id" to id, "reminder" to reminder)
+    fun notifiedIds(): List<String> = strings("SELECT id FROM notified")
+    fun forgetNotified(id: String) {
+        writableDatabase.delete("notified", "id = ?", arrayOf(id))
+    }
 
     /** Forget everything (logout, or another account logs in). */
     fun clear() {

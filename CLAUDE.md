@@ -33,7 +33,7 @@ the user says so; deploying it is a separate, manual step on the server.
     . ~/.cargo/env
     cargo build                            # debug builds of all apps
     scripts/test-local.sh [firefox]        # all browser tests, against local copies
-    cargo build -p todo && ANDROID_HOME=/opt/android-sdk /root/e2e-venv/bin/python -I android/e2e/test_android.py
+    cargo build && ANDROID_HOME=/opt/android-sdk /root/e2e-venv/bin/python -I android/e2e/test_android.py
     cd android && ANDROID_HOME=/opt/android-sdk ./gradlew assembleDebug
 
 Java ignores `HTTPS_PROXY`. If Gradle can't download anything, give it the
