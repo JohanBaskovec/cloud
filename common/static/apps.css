@@ -1,0 +1,26 @@
+/* Links between the apps (see apps.js). Uses the app's colours if it defines
+   --fg, --muted, --line and --accent, with fallbacks otherwise. */
+.app-links {
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+}
+.app-links a {
+  display: inline-block;
+  padding: 0.4em 0.7em;
+  border: 1px solid var(--line, #e4e4e7);
+  border-radius: 999px;
+  color: var(--fg, inherit);
+  text-decoration: none;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+.app-links a:hover,
+.app-links a:focus-visible {
+  border-color: var(--accent, #2563eb);
+}
+.app-links a[aria-current="page"] {
+  background: var(--accent, #2563eb);
+  border-color: var(--accent, #2563eb);
+  color: var(--accent-fg, #fff);
+}

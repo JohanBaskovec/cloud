@@ -23,6 +23,10 @@ pub mod assets {
     /// zxcvbn.LICENSE.txt), loaded only when choosing a password.
     pub const ZXCVBN_JS: &[u8] = include_bytes!("../static/zxcvbn.js");
 
+    /// Links between the apps, and their style.
+    pub const APPS_JS: &[u8] = include_bytes!("../static/apps.js");
+    pub const APPS_CSS: &[u8] = include_bytes!("../static/apps.css");
+
     /// The shared files every app serves at the root: (path, content type, body).
     pub const SHARED: &[(&str, &str, &[u8])] = &[
         ("auth.js", JS, AUTH_JS),
@@ -30,6 +34,8 @@ pub mod assets {
         ("argon2-worker.js", JS, ARGON2_WORKER_JS),
         ("argon2.wasm", "application/wasm", ARGON2_WASM),
         ("zxcvbn.js", JS, ZXCVBN_JS),
+        ("apps.js", JS, APPS_JS),
+        ("apps.css", "text/css; charset=utf-8", APPS_CSS),
     ];
     const JS: &str = "text/javascript; charset=utf-8";
 }
