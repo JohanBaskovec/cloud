@@ -53,7 +53,8 @@ reminders (and later, maybe, show free/busy).
   including the server admin, can reset a password and keep the data.
 - **On the device:** the unlocked data key is kept in IndexedDB as a
   non-extractable `CryptoKey`. Each app (subdomain) has its own storage, so a
-  second app asks for the password once ("unlock"). Logging out forgets it.
+  second app asks for the password once ("unlock"). Logging out forgets it; the
+  other apps forget theirs when next opened online (they check the session first).
 - **Shared UI:** `common/static/auth.js` (login, registration, unlock,
   password reset), served by every app with the other shared files
   (`common::assets::SHARED`).

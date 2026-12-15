@@ -155,6 +155,21 @@ export async function logout() {
 /// The user unlocked on this device, without asking the server (works offline).
 export const cachedSession = e2ee.loadSession;
 
+/// Is `cached` (from cachedSession) still logged in on the server? true or
+/// false (logged out, e.g. in another app, or another account), or null when
+/// the server can't be reached: then the cached session is all there is.
+export async function sessionStillValid(cached, timeoutMs = 4000) {
+  try {
+    // no-store: offline, Firefox would otherwise answer from its HTTP cache.
+    const res = await fetch("/api/me", { cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
+    if (res.status === 401) return false;
+    if (!res.ok) return null;
+    return (await res.json()).id === cached.me.id;
+  } catch {
+    return null;
+  }
+}
+
 // ---- Screens ----
 
 function h(tag, attrs = {}, ...children) {

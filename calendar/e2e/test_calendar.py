@@ -222,6 +222,43 @@ with sync_playwright() as p:
     assert key, "key still stored after logout"
     step("logout clears the device's local copy and its key")
 
+    # ---- Logged out in another app (the session cookie is shared) ----
+    def logout_elsewhere(context):
+        api = p.request.new_context(base_url=BASE, storage_state=context.storage_state())
+        assert api.post("/api/logout").ok
+        api.dispose()
+
+    def local_events(page):
+        return page.evaluate("""() => new Promise(r => {
+            const q = indexedDB.open('calendar'); q.onsuccess = () => {
+              const c = q.result.transaction('events').objectStore('events').count();
+              c.onsuccess = () => r(c.result); };
+          })""")
+
+    # With a change not yet on the server: kept until the same account is back.
+    before = len(server_events(p, phone))
+    phone.set_offline(True)
+    new_event(a, "Unsent", at(18), at(19))
+    expect(a.locator("#sync-status")).to_contain_text("1 to sync")
+    logout_elsewhere(phone)
+    phone.set_offline(False)
+    a.reload()
+    expect(a.locator("#login-view")).to_be_visible(timeout=20_000)
+    expect(a.locator("#app")).to_be_hidden()
+    assert local_events(a) > 0, "offline change lost"
+    login(a)
+    wait_synced(a)
+    assert len(server_events(p, phone)) == before + 1, server_events(p, phone)
+    step("logged out in another app with unsent changes: login asked, changes kept and synced")
+
+    # Nothing pending: the device's copy and key are forgotten before anything shows.
+    logout_elsewhere(phone)
+    a.reload()
+    expect(a.locator("#login-view")).to_be_visible(timeout=20_000)
+    expect(a.locator("#app")).to_be_hidden()
+    assert local_events(a) == 0, local_events(a)
+    step("logged out in another app: the calendar forgets its copy and key when opened")
+
     browser.close()
 
 # The "am I logged in?" check before logging in, and sync attempts while offline.

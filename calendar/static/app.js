@@ -415,7 +415,18 @@ function showLogin() {
   return loggingIn;
 }
 
-store.bus.addEventListener("auth-required", showLogin);
+store.bus.addEventListener("auth-required", sessionEnded);
+
+/// No longer logged in (logged out in another app, or the session expired):
+/// hide the calendar and forget this device's copy of it, like logging out.
+/// Except changes not yet on the server: those stay until the same account
+/// logs in again (another account's login clears them, see loggedIn).
+async function sessionEnded() {
+  $("#app").hidden = true;
+  state.user = null;
+  if (!(await store.pendingCount())) await store.clearAll();
+  return showLogin(); // also forgets the key (auth.ensureSession)
+}
 
 async function loggedIn({ me, key }) {
   const previous = await store.getMeta("user");
@@ -455,9 +466,12 @@ function registerServiceWorker() {
 async function boot() {
   registerServiceWorker();
   readHash();
-  // Unlocked before on this device: works offline; sync notices an expired session.
+  // Unlocked before on this device. If the server can be reached, first make
+  // sure the session is still valid (logging out in another app ends it);
+  // offline, the cached session is used, and sync checks later.
   const session = await auth.cachedSession();
-  if (session) return loggedIn(session);
-  showLogin();
+  if (!session) return showLogin();
+  if ((await auth.sessionStillValid(session)) === false) return sessionEnded();
+  return loggedIn(session);
 }
 boot();
