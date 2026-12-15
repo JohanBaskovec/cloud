@@ -41,7 +41,7 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo -H bash scripts/cloud-setup.sh
-      - run: sudo -H bash -c '. ~/.cargo/env && cargo build -p todo'
+      - run: sudo -H bash -c '. ~/.cargo/env && cargo build -p todo -p calendar -p notes' # the Android test runs all three
       - run: sudo install -D android/ci-mirror.init.gradle.kts /root/.gradle/init.d/ci-mirror.init.gradle.kts
       - run: >
           sudo env -i $CLEAN
