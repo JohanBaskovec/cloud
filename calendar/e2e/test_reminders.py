@@ -159,7 +159,7 @@ def event(id, title, remind_in_seconds, updated_at):
 try:
     rnd = lambda n: b64url(secrets.token_bytes(n))
     api("POST", "/register", {
-        "username": "reminder-test", "salt": rnd(16), "auth_key": rnd(32), "wrapped_key": rnd(60),
+        "username": "reminder-test", "salt": rnd(16), "kdf": "argon2id-65536-3-1", "auth_key": rnd(32), "wrapped_key": rnd(60),
         "recovery_auth": rnd(32), "recovery_wrapped_key": rnd(60),
     })
     endpoint = f"http://127.0.0.1:{PUSH_PORT}/push/{uuid.uuid4()}"

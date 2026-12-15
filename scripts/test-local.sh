@@ -31,5 +31,11 @@ for test in "todo/e2e/test_frontend.py http://localhost:3900" \
     echo "== $test"
     $py $test || status=1
 done
+echo "== calendar/e2e/test_reminders.py (own server, fake push service)"
+$py calendar/e2e/test_reminders.py target/debug/calendar || status=1
+if [ "$BROWSER" = chromium ]; then # Firefox can't fake push subscriptions headless
+    echo "== calendar/e2e/test_sw_push.py http://localhost:3901"
+    $py calendar/e2e/test_sw_push.py http://localhost:3901 || status=1
+fi
 [ $status = 0 ] || { echo "== logs"; tail -n 20 "$dir"/*.log; }
 exit $status

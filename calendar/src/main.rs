@@ -13,6 +13,7 @@ use axum::{
 };
 use common::{
     Accounts,
+    push::Push,
     server::{self, BoxError, env_or},
 };
 use sha2::{Digest, Sha256};
@@ -23,10 +24,16 @@ use tower_http::trace::TraceLayer;
 pub struct AppState {
     pub db: SqlitePool,
     pub accounts: Accounts,
-    pub push: Arc<push::Push>,
+    pub push: Arc<Push>,
 }
 
 // Lets the shared login code find the accounts inside this app's state.
+impl FromRef<AppState> for Arc<Push> {
+    fn from_ref(state: &AppState) -> Self {
+        state.push.clone()
+    }
+}
+
 impl FromRef<AppState> for Accounts {
     fn from_ref(state: &AppState) -> Self {
         state.accounts.clone()
@@ -41,8 +48,8 @@ async fn main() -> Result<(), BoxError> {
     server::run_migrations(&sqlx::migrate!("./migrations"), &db).await?;
     let accounts = Accounts::from_env().await?;
     let push = Arc::new(
-        push::Push::load_or_create(
-            &db,
+        Push::load_or_create(
+            db.clone(),
             env_or("VAPID_SUBJECT", "mailto:webmaster@localhost"),
             env_or("PUSH_ALLOW_ANY_ENDPOINT", "false") == "true",
         )
@@ -52,10 +59,7 @@ async fn main() -> Result<(), BoxError> {
 
     let api = common::accounts::router()
         .route("/sync", post(events::sync))
-        .route("/push/key", get(push::public_key))
-        .route("/push/subscribe", post(push::subscribe))
-        .route("/push/unsubscribe", post(push::unsubscribe))
-        .route("/push/test", post(push::test));
+        .merge(common::push::router());
 
     let app = Router::new()
         .nest("/api", api)

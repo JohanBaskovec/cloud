@@ -291,7 +291,6 @@ dependencies = [
  "base64ct",
  "common",
  "hex",
- "reqwest",
  "serde",
  "serde_json",
  "sha2",
@@ -301,7 +300,6 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "uuid",
- "web-push-native",
 ]
 
 [[package]]
@@ -396,6 +394,7 @@ dependencies = [
  "base64ct",
  "hex",
  "rand",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2",
@@ -405,6 +404,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "web-push-native",
 ]
 
 [[package]]
