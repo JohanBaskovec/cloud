@@ -60,6 +60,11 @@ Needs JDK 21 and the Android SDK (on this server in `/opt/android-sdk`).
 For every APK given to a phone, raise `versionCode` (and `versionName`) in
 `app/build.gradle.kts`.
 
+"Organizer dev" is a second app, for trying changes: every push to `dev` that
+passes the tests makes a new version, numbered by itself, see
+[deploy/dev/README.md](../deploy/dev/README.md). To build it by hand:
+`./gradlew assembleDev -PdevBuild=1` (not signed).
+
 ## Signing key
 
 Android only installs an update signed with the same key as the installed app.

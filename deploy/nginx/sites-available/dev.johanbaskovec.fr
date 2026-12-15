@@ -10,4 +10,12 @@ server {
         proxy_pass http://127.0.0.1:3103;
         include snippets/dev.conf;
     }
+
+    # Download page of the dev Android app, made by dev-update.
+    location ^~ /android/ {
+        alias /opt/dev/download/;
+        types { text/html html; application/vnd.android.package-archive apk; }
+        include snippets/dev.conf;
+    }
+    location = /android { return 301 /android/; }
 }

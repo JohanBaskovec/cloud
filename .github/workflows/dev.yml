@@ -46,6 +46,15 @@ jobs:
       - run: >
           sudo env -i $CLEAN
           scripts/ci-run.sh /root/e2e-venv/bin/python -I android/e2e/test_android.py
+      # "Organizer dev", not signed: the server does that, the key is only there.
+      - working-directory: android
+        run: sudo env -i $CLEAN ../scripts/ci-run.sh ./gradlew -q :app:assembleDev -PdevBuild=${{ github.run_number }}
+      - run: cp android/app/build/outputs/apk/dev/app-dev-unsigned.apk organizer-dev.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: organizer-dev.apk
+          retention-days: 1
 
   build:
     runs-on: ubuntu-24.04
@@ -73,6 +82,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android
+      - run: gunzip build.tar.gz && tar -rf build.tar organizer-dev.apk && gzip build.tar
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

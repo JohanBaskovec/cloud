@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Orange instead of blue: told apart from the real app at a glance. -->
+<resources><color name="accent">#C2410C</color></resources>

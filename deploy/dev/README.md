@@ -19,8 +19,26 @@ go live. Behind a password (asked once per browser) and not in search engines.
 3. The server checks for a new build every 2 minutes (`dev-update.timer`),
    verifies its checksum, installs it in `/opt/dev/bin` and restarts the apps.
 
+The Android app comes along: see below.
+
 Going live is separate and manual: merge `dev` into `main`, then deploy on the
 server as described in the main README.
+
+## "Organizer dev", the Android app
+
+The same build also makes an Android app with its own name, icon colour and
+data (`fr.johanbaskovec.organizer.dev`), which uses the dev sites and can be
+installed next to the real one. Download and install each version from
+https://dev.johanbaskovec.fr/android/, over the previous one.
+
+GitHub builds it unsigned. The server signs it (`dev-update`, as the user
+`dev-signer`) with a key made only for this, in `/etc/dev-signing/`: `dev.jks`
+and `password`, readable by root and `dev-signer`. The real app's key isn't
+involved. If the dev key is lost, make a new one and reinstall the dev app.
+
+The app can't enter the dev sites' password, so nginx lets the few addresses it
+uses through without it (`../nginx/snippets/dev-api.conf`). They still need the
+account's login, and creating an account needs the password: do it on todo-dev.
 
 ## Separate from the live apps
 
@@ -44,3 +62,5 @@ Installed from this folder: `dev@.service`, `dev-update.service` and
 `dev-update.timer` in `/etc/systemd/system/`, `dev-update.sh` as
 `/usr/local/sbin/dev-update`, `env/` in `/etc/dev/`. nginx: see
 `../nginx/conf.d/dev.conf` for the password and its two files, which aren't in git.
+Signing needs the Android build tools in `/opt/android-sdk`, with `aapt2` and
+`apksigner` executable by everyone.

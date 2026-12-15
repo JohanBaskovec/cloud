@@ -1,5 +1,6 @@
 package fr.johanbaskovec.organizer.data
 
+import fr.johanbaskovec.organizer.BuildConfig
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import okhttp3.MediaType.Companion.toMediaType
@@ -20,6 +21,7 @@ class AuthRequired(message: String) : Exception(message)
 class Api(
     private val baseUrl: String,
     private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(40, TimeUnit.SECONDS).build(),
+    private val cookieName: String = BuildConfig.COOKIE_NAME,
 ) {
     @Serializable
     private data class Prelogin(val username: String)
@@ -102,7 +104,7 @@ class Api(
     private fun call(method: String, path: String, body: String?, token: String?, headers: Map<String, String> = emptyMap()): Reply {
         val request = Request.Builder().url("$baseUrl/api$path")
             .method(method, body?.toRequestBody("application/json".toMediaType()))
-            .apply { if (token != null) header("Cookie", "session=$token") }
+            .apply { if (token != null) header("Cookie", "$cookieName=$token") }
             .apply { headers.forEach { (k, v) -> header(k, v) } }
             .build()
         try {
@@ -121,5 +123,5 @@ class Api(
 
     private fun sessionToken(response: Response): String? =
         response.headers.values("Set-Cookie")
-            .firstOrNull { it.startsWith("session=") }?.substringAfter("=")?.substringBefore(";")
+            .firstOrNull { it.startsWith("$cookieName=") }?.substringAfter("=")?.substringBefore(";")
 }

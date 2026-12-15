@@ -27,6 +27,8 @@ android {
         buildConfigField("String", "TODO_URL", "\"${providers.gradleProperty("todoUrl").getOrElse("https://todo.johanbaskovec.fr")}\"")
         buildConfigField("String", "CALENDAR_URL", "\"${providers.gradleProperty("calendarUrl").getOrElse("https://calendar.johanbaskovec.fr")}\"")
         buildConfigField("String", "NOTES_URL", "\"${providers.gradleProperty("notesUrl").getOrElse("https://notes.johanbaskovec.fr")}\"")
+        buildConfigField("String", "COOKIE_NAME", "\"session\"")
+        manifestPlaceholders["label"] = "Organizer"
     }
     signingConfigs {
         create("release") {
@@ -46,6 +48,18 @@ android {
             if (signing.containsKey("storeFile")) signingConfig = signingConfigs["release"]
         }
         debug { applicationIdSuffix = ".debug" }
+        // "Organizer dev": a separate app next to the real one, for the dev sites.
+        // Built by GitHub, signed by the server with its own key (deploy/dev/README.md).
+        create("dev") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".dev"
+            signingConfig = null
+            for (app in listOf("todo", "calendar", "notes")) {
+                buildConfigField("String", "${app.uppercase()}_URL", "\"https://$app-dev.johanbaskovec.fr\"")
+            }
+            buildConfigField("String", "COOKIE_NAME", "\"session_dev\"")
+            manifestPlaceholders["label"] = "Organizer dev"
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -56,6 +70,15 @@ android {
     testOptions.unitTests {
         isIncludeAndroidResources = true
         all { it.maxHeapSize = "2g" }
+    }
+}
+
+// Every dev build is newer than the last one, without editing versionCode.
+androidComponents.onVariants(androidComponents.selector().withBuildType("dev")) { variant ->
+    val build = providers.gradleProperty("devBuild").getOrElse("1").toInt()
+    for (output in variant.outputs) {
+        output.versionCode.set(build)
+        output.versionName.set("${android.defaultConfig.versionName}-dev.$build")
     }
 }
 
