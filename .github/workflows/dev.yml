@@ -31,21 +31,25 @@ jobs:
   android-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      # GitHub's machines have another Java and Android SDK in their environment.
+      CLEAN: >-
+        HOME=/root LANG=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        ANDROID_HOME=/opt/android-sdk JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: sudo -H bash scripts/cloud-setup.sh
       - run: sudo -H bash -c '. ~/.cargo/env && cargo build -p todo'
-      # GitHub's JAVA_HOME is Java 17; cloud-setup.sh installed 21.
       # Downloads the libraries: Maven's servers sometimes refuse GitHub's machines.
       - working-directory: android
         run: >
-          sudo -H ANDROID_HOME=/opt/android-sdk JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+          sudo env -i $CLEAN
           ../scripts/ci-run.sh bash -c 'for i in 1 2 3; do
           ./gradlew -q :app:compileDebugUnitTestKotlin && exit; sleep 60; done; exit 1'
       - run: >
-          sudo -H ANDROID_HOME=/opt/android-sdk JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+          sudo env -i $CLEAN
           scripts/ci-run.sh /root/e2e-venv/bin/python -I android/e2e/test_android.py
 
   build:
