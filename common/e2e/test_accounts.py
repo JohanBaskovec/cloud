@@ -6,6 +6,7 @@ edits the accounts database directly (ACCOUNTS_DB).
 Usage: ACCOUNTS_DB=/path/accounts.db [BROWSER=firefox] python test_accounts.py http://localhost:3900
 """
 
+import hashlib
 import json
 import os
 import secrets
@@ -169,6 +170,40 @@ with sync_playwright() as p:
     expect(page.locator("#todo-view")).to_contain_text("argon secret", timeout=20_000)
     assert db("SELECT failed_logins FROM users WHERE username = ?", alice) == [(0,)]
     step("10 wrong logins lock the account (even the right password) for 15 minutes; then it works")
+
+    # ---- Sessions are renewed by using them ----
+    DAY = 24 * 3600
+    cookie = next(c for c in page.context.cookies() if c["name"] == "session")
+    token_hash = hashlib.sha256(cookie["value"].encode()).hexdigest()
+
+    def days_left():
+        return db("SELECT (expires_at - unixepoch()) / 86400.0 FROM sessions WHERE token_hash = ?", token_hash)[0][0]
+
+    def set_days_left(days):
+        db("UPDATE sessions SET expires_at = unixepoch() + ? WHERE token_hash = ?", days * DAY, token_hash)
+
+    def use(path, method="GET", body=None):
+        req = urllib.request.Request(BASE + "/api" + path, data=body, method=method,
+                                     headers={"Cookie": f"session={cookie['value']}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req) as res:
+                return res.status, res.headers.get("Set-Cookie") or ""
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers.get("Set-Cookie") or ""
+
+    page.close()  # its own syncs would renew the session too
+    set_days_left(20)
+    status, _ = use("/sync", "POST", b'{"cursor": 0}')
+    assert status == 200 and days_left() > 29.9, (status, days_left())
+    set_days_left(29.5)  # renewed less than a day ago: nothing to write
+    use("/sync", "POST", b'{"cursor": 0}')
+    assert 29.4 < days_left() < 29.6, days_left()
+    status, set_cookie = use("/me")
+    assert status == 200 and f"session={cookie['value']}" in set_cookie, (status, set_cookie)
+    assert f"Max-Age={30 * DAY}" in set_cookie and "HttpOnly" in set_cookie and "Secure" in set_cookie, set_cookie
+    set_days_left(-1)
+    assert use("/me") == (401, "") and days_left() < 0, days_left()
+    step("using a session renews it for 30 days; an expired one stays expired")
 
     browser.close()
 

@@ -9,6 +9,9 @@ A Cargo workspace with small Rust web apps that share one user account system.
 | `calendar/` | Offline-first calendar (installable app), repeating events, push reminders | 3001 | https://calendar.johanbaskovec.fr |
 | `notes/`    | Offline-first Markdown notes (installable app), live preview, pins, #tags | 3002 | https://notes.johanbaskovec.fr    |
 
+`android/` is a native Android app for the same accounts and data (todos for
+now); see [android/README.md](android/README.md).
+
 The personal website on https://johanbaskovec.fr (port 3003) is a separate
 project: https://github.com/JohanBaskovec/personal_website_terminal. Its nginx
 config and nightly backup are still here, with the rest of the server setup.
@@ -19,6 +22,9 @@ All apps open the same accounts database (`ACCOUNTS_DATABASE_URL`) and set the
 session cookie on the parent domain (`COOKIE_DOMAIN=johanbaskovec.fr`), so one
 login works in every app. Each app keeps its own data in its own database,
 keyed by the account's `user_id`. Account ids are never reused.
+
+A session lasts 30 days from its last use: it's renewed at most once a day,
+when a request uses it.
 
 ## End-to-end encryption
 
@@ -111,3 +117,4 @@ Against production they create random `e2e-*` users; delete them afterwards.
     /root/e2e-venv/bin/python calendar/e2e/test_reminders.py target/debug/calendar   # local, fake push service
     /root/e2e-venv/bin/python todo/e2e/test_reminders.py target/debug/todo           # local, fake push service
     [BROWSER=firefox] /root/e2e-venv/bin/python todo/e2e/test_migration.py target/debug/todo   # local, old-format database
+    ANDROID_HOME=/opt/android-sdk /root/e2e-venv/bin/python -I android/e2e/test_android.py   # Android app against a local server

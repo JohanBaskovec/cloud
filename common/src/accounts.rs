@@ -42,7 +42,12 @@ use crate::{
 };
 
 pub const SESSION_COOKIE: &str = "session";
+/// A session ends after this many days without being used.
 const SESSION_DAYS: i64 = 30;
+const SESSION_SECONDS: i64 = SESSION_DAYS * 24 * 3600;
+/// Using a session extends it, but at most once a day (to avoid a database
+/// write on every request).
+const SESSION_RENEW_AFTER: i64 = 24 * 3600;
 
 // Sizes (bytes) of the values the browser sends, all base64url-encoded.
 const SALT_LEN: usize = 16;
@@ -128,6 +133,14 @@ impl Accounts {
         cookie
     }
 
+    /// The cookie of a running session: kept by the browser as long as the
+    /// session lasts if it isn't used.
+    fn lasting_session_cookie(&self, token: String) -> Cookie<'static> {
+        let mut cookie = self.session_cookie(token);
+        cookie.set_max_age(time::Duration::days(SESSION_DAYS));
+        cookie
+    }
+
     fn fake_salt(&self, username: &str) -> String {
         let mut hasher = Sha256::new();
         hasher.update(&self.0.fake_salt_secret);
@@ -182,14 +195,22 @@ where
         let accounts = Accounts::from_ref(state);
         let jar = CookieJar::from_headers(&parts.headers);
         let token = jar.get(SESSION_COOKIE).ok_or(AppError::Unauthorized)?;
-        let row: Option<(i64, String)> = sqlx::query_as(
-            "SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id
+        let token_hash = hash_token(token.value());
+        let row: Option<(i64, String, i64)> = sqlx::query_as(
+            "SELECT u.id, u.username, s.expires_at - unixepoch() FROM sessions s JOIN users u ON u.id = s.user_id
              WHERE s.token_hash = ? AND s.expires_at > unixepoch()",
         )
-        .bind(hash_token(token.value()))
+        .bind(&token_hash)
         .fetch_optional(&accounts.0.db)
         .await?;
-        let (id, username) = row.ok_or(AppError::Unauthorized)?;
+        let (id, username, seconds_left) = row.ok_or(AppError::Unauthorized)?;
+        if seconds_left < SESSION_SECONDS - SESSION_RENEW_AFTER {
+            sqlx::query("UPDATE sessions SET expires_at = unixepoch() + ? WHERE token_hash = ?")
+                .bind(SESSION_SECONDS)
+                .bind(&token_hash)
+                .execute(&accounts.0.db)
+                .await?;
+        }
         Ok(AuthUser { id, username })
     }
 }
@@ -365,14 +386,22 @@ async fn logout(State(accounts): State<Accounts>, jar: CookieJar) -> Result<Cook
 }
 
 /// Also used by a device that is logged in (shared cookie) but doesn't have
-/// the data key yet: it unlocks it with the password, locally.
-async fn me(State(accounts): State<Accounts>, user: AuthUser) -> Result<Json<Me>, AppError> {
+/// the data key yet: it unlocks it with the password, locally. Every app calls
+/// this when it opens, so this is also where the browser's cookie is renewed
+/// (`AuthUser` renews the session itself).
+async fn me(
+    State(accounts): State<Accounts>,
+    jar: CookieJar,
+    user: AuthUser,
+) -> Result<(CookieJar, Json<Me>), AppError> {
     let (salt, kdf, wrapped_key): (String, String, String) =
         sqlx::query_as("SELECT salt, kdf, wrapped_key FROM users WHERE id = ?")
             .bind(user.id)
             .fetch_one(&accounts.0.db)
             .await?;
-    Ok(Json(Me { id: user.id, username: user.username, salt, kdf, wrapped_key }))
+    let token = jar.get(SESSION_COOKIE).ok_or(AppError::Unauthorized)?.value().to_string();
+    let jar = jar.add(accounts.lasting_session_cookie(token));
+    Ok((jar, Json(Me { id: user.id, username: user.username, salt, kdf, wrapped_key })))
 }
 
 #[derive(Deserialize)]
@@ -504,13 +533,11 @@ async fn start_session(accounts: &Accounts, jar: CookieJar, user_id: i64) -> Res
     sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, unixepoch() + ?)")
         .bind(hash_token(&token))
         .bind(user_id)
-        .bind(SESSION_DAYS * 24 * 3600)
+        .bind(SESSION_SECONDS)
         .execute(&accounts.0.db)
         .await?;
 
-    let mut cookie = accounts.session_cookie(token);
-    cookie.set_max_age(time::Duration::days(SESSION_DAYS));
-    Ok(jar.add(cookie))
+    Ok(jar.add(accounts.lasting_session_cookie(token)))
 }
 
 fn hash_token(token: &str) -> String {

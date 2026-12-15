@@ -272,6 +272,7 @@ with sync_playwright() as p:
         link.click()
         expect(link).to_have_attribute("aria-current", "true")
         texts.append(ed.input_value())
+        saved(a)  # both are on the server before the other device looks
     assert any("Edited on the desktop" in t for t in texts) and any("Edited on the laptop" in t for t in texts), texts
     step("edited on two devices: conflict detected, 'Keep both' keeps both versions")
 
