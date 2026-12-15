@@ -346,6 +346,24 @@ with sync_playwright() as p:
     expect(a.locator("#note-tags li")).to_have_count(2)
     saved(a)
     expect(item(a, ALPHA).locator(".tags .tag")).to_have_text([f"#{TRIP}", f"#{WORK}"])
+    # Several tags in quick succession, while the previous ones are being saved.
+    quick = [f"quick{i}" for i in range(12)]
+    a.evaluate("""async (tags) => {
+        const input = document.querySelector("#tag-input");
+        for (const [i, tag] of tags.entries()) {
+          input.value = tag + ",";
+          input.dispatchEvent(new Event("input"));
+          await new Promise((r) => setTimeout(r, i % 4));
+        }
+    }""", quick)
+    saved(a)
+    expect(a.locator("#note-tags li")).to_have_text([f"#{t}×" for t in [TRIP, WORK, *quick]])
+    for t in quick:
+        a.get_by_role("button", name=f"Remove tag {t}", exact=True).click()
+    saved(a)
+    expect(a.locator("#note-tags li")).to_have_text([f"#{TRIP}×", f"#{WORK}×"])
+    step("tags added in quick succession are all kept")
+
     a.get_by_role("button", name=f"Remove tag {TRIP}").click()
     expect(a.locator("#note-tags li")).to_have_text([f"#{WORK}×"])
     saved(a)

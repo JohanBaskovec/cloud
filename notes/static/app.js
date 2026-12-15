@@ -44,12 +44,20 @@ function newNote() {
 
 // ---- Editing: every change goes straight to this device's database ----
 
+const unsaved = new Map(); // id → {count, patch}: edits still being written to the database
+
 /// Apply `patch` (body, pinned or tags) to `note` and store it; store.js
 /// sends it to the server shortly after.
 function edit(note, patch) {
   if (note.unreadable) return;
   Object.assign(note, patch, { updated_at: new Date().toISOString() });
-  store.saveNote(note, patch);
+  const writing = unsaved.get(note.id) ?? { count: 0, patch: {} };
+  writing.count += 1;
+  Object.assign(writing.patch, patch);
+  unsaved.set(note.id, writing);
+  store.saveNote(note, patch).finally(() => {
+    if (--writing.count === 0) unsaved.delete(note.id);
+  });
   if (note.id === currentId) showSaveStatus(note);
   renderListSoon();
 }
@@ -63,6 +71,10 @@ store.bus.addEventListener("change", (e) => {
     const replaced = !shown || shown.generation !== record.generation;
     // While typing, the editor is ahead of the database: keep what's typed.
     if (record.id === currentId && !replaced) record.body = editor.value;
+    // Same for the pin and tags: this may be the result of an earlier edit,
+    // without the ones still being written.
+    const { body: _, ...newer } = unsaved.get(record.id)?.patch ?? {};
+    Object.assign(record, newer);
     notes.set(record.id, record);
     if (record.id === currentId) showNote(record, { keepCursor: true, refill: replaced });
   }
