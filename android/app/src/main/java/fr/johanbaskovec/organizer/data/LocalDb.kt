@@ -1,0 +1,110 @@
+package fr.johanbaskovec.organizer.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+
+/**
+ * This device's copy of the todos and lists (decrypted, in the app's private
+ * storage), and the changes not yet on the server. The app only reads and
+ * writes this, so it works offline. All calls block: use them off the main thread.
+ */
+class LocalDb(context: Context, name: String? = "todo.db") : SQLiteOpenHelper(context, name, null, 1) {
+    enum class Kind { TODO, LIST }
+
+    /** A change to send; [updatedAt] tells whether the record was edited again meanwhile. */
+    data class Pending(val kind: Kind, val id: String, val updatedAt: Long)
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE records (kind TEXT, id TEXT, json TEXT NOT NULL, PRIMARY KEY (kind, id))")
+        db.execSQL("CREATE TABLE outbox (kind TEXT, id TEXT, updated_at INTEGER NOT NULL, PRIMARY KEY (kind, id))")
+        db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        // Reminders already shown: which due date, time and setting they were for.
+        db.execSQL("CREATE TABLE notified (id TEXT PRIMARY KEY, reminder TEXT NOT NULL)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = Unit
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        db.enableWriteAheadLogging()
+        // Deleted text is overwritten, not just unlinked.
+        db.rawQuery("PRAGMA secure_delete = ON", null).use { it.moveToFirst() }
+    }
+
+    fun <T> transaction(block: () -> T): T {
+        writableDatabase.beginTransaction()
+        try {
+            return block().also { writableDatabase.setTransactionSuccessful() }
+        } finally {
+            writableDatabase.endTransaction()
+        }
+    }
+
+    // ---- Todos and lists ----
+
+    fun todos(): List<Todo> = records(Kind.TODO).map { json.decodeFromString<Todo>(it) }
+    fun lists(): List<TodoList> = records(Kind.LIST).map { json.decodeFromString<TodoList>(it) }
+    fun todo(id: String): Todo? = record(Kind.TODO, id)?.let { json.decodeFromString<Todo>(it) }
+    fun list(id: String): TodoList? = record(Kind.LIST, id)?.let { json.decodeFromString<TodoList>(it) }
+    fun put(todo: Todo) = put(Kind.TODO, todo.id, json.encodeToString(todo))
+    fun put(list: TodoList) = put(Kind.LIST, list.id, json.encodeToString(list))
+
+    private fun records(kind: Kind): List<String> =
+        strings("SELECT json FROM records WHERE kind = ?", kind.name)
+
+    private fun record(kind: Kind, id: String): String? =
+        strings("SELECT json FROM records WHERE kind = ? AND id = ?", kind.name, id).firstOrNull()
+
+    private fun put(kind: Kind, id: String, text: String) =
+        replace("records", "kind" to kind.name, "id" to id, "json" to text)
+
+    fun remove(kind: Kind, id: String) {
+        writableDatabase.delete("records", "kind = ? AND id = ?", arrayOf(kind.name, id))
+    }
+
+    // ---- Outbox ----
+
+    fun queue(change: Pending) =
+        replace("outbox", "kind" to change.kind.name, "id" to change.id, "updated_at" to change.updatedAt.toString())
+
+    fun pending(): List<Pending> =
+        readableDatabase.rawQuery("SELECT kind, id, updated_at FROM outbox ORDER BY updated_at", null).use { c ->
+            buildList { while (c.moveToNext()) add(Pending(Kind.valueOf(c.getString(0)), c.getString(1), c.getLong(2))) }
+        }
+
+    fun pendingCount(): Int = pending().size
+
+    /** [change] is on the server; it stays queued if the record was edited again in the meantime. */
+    fun sent(change: Pending) {
+        writableDatabase.delete(
+            "outbox", "kind = ? AND id = ? AND updated_at = ?",
+            arrayOf(change.kind.name, change.id, change.updatedAt.toString()),
+        )
+    }
+
+    // ---- Other state ----
+
+    fun meta(key: String): String? = strings("SELECT value FROM meta WHERE key = ?", key).firstOrNull()
+    fun setMeta(key: String, value: String) = replace("meta", "key" to key, "value" to value)
+
+    fun notified(id: String): String? = strings("SELECT reminder FROM notified WHERE id = ?", id).firstOrNull()
+    fun setNotified(id: String, reminder: String) = replace("notified", "id" to id, "reminder" to reminder)
+
+    /** Forget everything (logout, or another account logs in). */
+    fun clear() {
+        transaction {
+            for (table in listOf("records", "outbox", "meta", "notified")) writableDatabase.delete(table, null, null)
+        }
+        // The write-ahead log still has the old text: apply it and empty it.
+        writableDatabase.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+    }
+
+    private fun strings(sql: String, vararg args: String): List<String> =
+        readableDatabase.rawQuery(sql, args).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+
+    private fun replace(table: String, vararg values: Pair<String, String>) {
+        val row = ContentValues().apply { values.forEach { (k, v) -> put(k, v) } }
+        writableDatabase.insertWithOnConflict(table, null, row, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+}

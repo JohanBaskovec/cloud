@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- todo/static/icon.svg, scaled into the part of the icon that's always visible. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="512" android:viewportHeight="512">
+    <group android:pivotX="256" android:pivotY="256" android:scaleX="0.75" android:scaleY="0.75">
+        <path android:fillColor="#FFF" android:pathData="M154,120h204a26,26 0 0 1 26,26v220a26,26 0 0 1 -26,26h-204a26,26 0 0 1 -26,-26v-220a26,26 0 0 1 26,-26z" />
+        <path android:fillColor="#2563EB" android:pathData="M170,156h24a10,10 0 0 1 10,10v24a10,10 0 0 1 -10,10h-24a10,10 0 0 1 -10,-10v-24a10,10 0 0 1 10,-10z" />
+        <path android:strokeColor="#FFF" android:strokeWidth="9" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M171,178l10,10 16,-20" />
+        <path android:strokeColor="#BFDBFE" android:strokeWidth="18" android:strokeLineCap="round" android:pathData="M232,178h120" />
+        <path android:fillColor="#2563EB" android:pathData="M170,234h24a10,10 0 0 1 10,10v24a10,10 0 0 1 -10,10h-24a10,10 0 0 1 -10,-10v-24a10,10 0 0 1 10,-10z" />
+        <path android:strokeColor="#FFF" android:strokeWidth="9" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M171,256l10,10 16,-20" />
+        <path android:strokeColor="#BFDBFE" android:strokeWidth="18" android:strokeLineCap="round" android:pathData="M232,256h120" />
+        <path android:strokeColor="#F97316" android:strokeWidth="8" android:pathData="M172,316h20a8,8 0 0 1 8,8v20a8,8 0 0 1 -8,8h-20a8,8 0 0 1 -8,-8v-20a8,8 0 0 1 8,-8z" />
+        <path android:strokeColor="#2563EB" android:strokeWidth="18" android:strokeLineCap="round" android:pathData="M232,334h120" />
+    </group>
+</vector>

@@ -1,0 +1,25 @@
+[versions]
+agp = "9.5.3"
+kotlin = "2.5.0"
+
+[libraries]
+compose-bom = "androidx.compose:compose-bom:2026.12.00"
+compose-material3 = { module = "androidx.compose.material3:material3" }
+compose-ui-test = { module = "androidx.compose.ui:ui-test-junit4" }
+compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+activity-compose = "androidx.activity:activity-compose:1.13.0"
+core-ktx = "androidx.core:core-ktx:1.19.1"
+work = "androidx.work:work-runtime-ktx:2.12.0"
+coroutines = "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0"
+serialization = "org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0"
+okhttp = "com.squareup.okhttp3:okhttp:5.5.1"
+bouncycastle = "org.bouncycastle:bcprov-jdk18on:1.87"
+reorderable = "sh.calvin.reorderable:reorderable:3.1.0"
+androidx-junit = "androidx.test.ext:junit:1.3.0"
+robolectric = "org.robolectric:robolectric:4.18.1"
+work-testing = "androidx.work:work-testing:2.12.0"
+
+[plugins]
+android = { id = "com.android.application", version.ref = "agp" }
+compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
