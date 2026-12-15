@@ -43,6 +43,15 @@ def login(page, action="Log in"):
     expect(page.locator("#app")).to_be_visible(timeout=20_000)
 
 
+def dialog_entries_gone(page):
+    """Wait until the history entry of a closed dialog is removed (see apps.js)."""
+    for _ in range(100):
+        if page.evaluate("history.state") is None:
+            return
+        page.wait_for_timeout(20)
+    raise AssertionError("a closed dialog left a history entry")
+
+
 def new_event(page, title, start, end, all_day=False):
     page.click("#add")
     expect(page.locator("#editor")).to_be_visible()
@@ -121,6 +130,24 @@ with sync_playwright() as p:
     a.click("#editor button[type=submit]")
     expect(a.locator(".tg-event", has_text="Gym")).to_be_visible()
     step("tapping an empty slot starts a new event at that hour")
+
+    # Android's back button closes what's open instead of leaving the app.
+    a.click("#add")
+    expect(a.locator("#editor")).to_be_visible()
+    a.go_back()
+    expect(a.locator("#editor")).to_be_hidden()
+    expect(a).to_have_url(f"{BASE}/#day/{TODAY}")
+    a.click("#menu-button")
+    a.go_back()
+    expect(a.locator("#menu")).to_be_hidden()
+    a.click("#next")  # a real navigation, to go back to after a dialog
+    a.click("#add")
+    a.click("#cancel-event")  # closed without back: its history entry goes too
+    dialog_entries_gone(a)
+    a.go_back()
+    expect(a).to_have_url(f"{BASE}/#day/{TODAY}")
+    expect(a.locator(".tg-event", has_text="Gym")).to_be_visible()
+    step("the back button closes dialogs; closing them otherwise leaves no extra history")
 
     wait_synced(a)
     times = server_events(p, phone)
@@ -206,6 +233,7 @@ with sync_playwright() as p:
     b.click("#menu-button")
     b.click("#logout")
     expect(b.locator("#login-view")).to_be_visible()
+    dialog_entries_gone(b)
     b.reload()
     expect(b.locator("#login-view")).to_be_visible()
     stored = b.evaluate("""() => new Promise(r => {

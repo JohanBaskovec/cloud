@@ -47,8 +47,22 @@ def login(page, action="Log in"):
     expect(page.locator("#app")).to_be_visible(timeout=20_000)
 
 
+def dialog_entries_gone(page):
+    """Wait until the history entry of a closed dialog is removed (see apps.js)."""
+    for _ in range(100):
+        if page.evaluate("history.state") is None:
+            return
+        page.wait_for_timeout(20)
+    raise AssertionError("a closed dialog left a history entry")
+
+
 def show(page, view, date):
-    page.evaluate("h => location.hash = h", f"#{view}/{date}")
+    dialog_entries_gone(page)
+    page.evaluate("""h => new Promise((shown) => {  // the app renders in its own hashchange listener, before this one
+        if (location.hash === h) return shown();
+        addEventListener("hashchange", () => shown(), { once: true });
+        location.hash = h;
+    })""", f"#{view}/{date}")
     expect(page.locator("#view > *")).to_have_class("month" if view == "month" else "tg" if view == "week" else "tg single")
 
 
@@ -92,7 +106,11 @@ def occurrence(page, title, weekday):
 
 
 def top_hour(locator):
-    return locator.evaluate("e => e.offsetTop") / HOUR_PX
+    for _ in range(50):
+        top = locator.evaluate("e => e.isConnected ? e.offsetTop : null")
+        if top is not None:  # else a sync re-rendered the view just now: look again
+            return top / HOUR_PX
+    raise AssertionError("the view keeps changing")
 
 
 def server_raw(playwright, context):

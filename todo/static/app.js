@@ -7,7 +7,7 @@ import * as auth from "/auth.js";
 import * as store from "/store.js";
 import * as dates from "/dates.js";
 import { makeSortable, dragging } from "/drag.js";
-import { appLinks } from "/apps.js";
+import { appLinks, closeOnBack, afterBack } from "/apps.js";
 
 const $ = (sel) => document.querySelector(sel);
 const { DEFAULT_LIST } = store;
@@ -107,7 +107,7 @@ function readHash() {
 function openList(id) {
   state.listId = id;
   render();
-  location.hash = `#list/${id}`;
+  afterBack(() => (location.hash = `#list/${id}`)); // after closing the list dialog
 }
 window.addEventListener("hashchange", () => {
   readHash();
@@ -211,7 +211,9 @@ function renderListTabs() {
       type: "button",
       class: "list-tab",
       "aria-current": list.id === currentList().id ? "page" : null,
-      onclick: () => openList(list.id),
+      title: list.id === currentList().id ? "Tap again to rename" : null,
+      // Tapping the open list's tab renames it.
+      onclick: () => (list.id === currentList().id ? openListDialog(list) : openList(list.id)),
     },
     h("span", { class: "list-name" }, list.name),
     open.length > 0 && h("span", { class: overdue ? "count overdue" : "count" },
@@ -323,6 +325,7 @@ function editTitle(title, todo) {
 
 // The editor dialog: title, due date and time, reminder, list.
 const editor = $("#editor");
+closeOnBack(editor);
 const form = $("#editor-form");
 const field = (name) => form.elements[name];
 field("reminder").append(...dates.REMINDERS.map(([value, label]) => new Option(label, value)));
@@ -382,10 +385,11 @@ $("#delete-todo").onclick = () => {
   run(() => store.deleteTodo(id));
 };
 $("#cancel-todo").onclick = () => editor.close();
-editor.addEventListener("close", () => reloadAfterEdit && location.reload());
+editor.addEventListener("close", () => reloadAfterEdit && afterBack(() => location.reload()));
 
 // The list dialog: new list, rename, delete.
 const listDialog = $("#list-dialog");
+closeOnBack(listDialog);
 const listForm = $("#list-form");
 let editingList = null;
 
@@ -459,6 +463,7 @@ store.bus.addEventListener("status", showSyncStatus);
 // ---- Menu: sync, notifications, install, logout ----
 
 const menu = $("#menu");
+closeOnBack(menu);
 $("#menu-apps").append(appLinks("todo"));
 $("#menu-button").onclick = () => {
   showSyncStatus();

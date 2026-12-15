@@ -35,3 +35,72 @@ export function appLinks(current) {
   }
   return nav;
 }
+
+// ---- The back button closes dialogs ----
+//
+// On Android, back should close what's open (an event, a form, the menu), as in
+// any app. Chrome does that for modal <dialog>s by itself; Firefox instead goes
+// back in history, and in an installed app on its first screen that shows a
+// blank page. So each open dialog gets its own history entry, with the same
+// URL: back removes it and closes the dialog; closing it any other way (Save,
+// Close, Escape) removes the entry too.
+//
+//   closeOnBack(dialog);              // once, at start-up
+//   dialog.close(); afterBack(() => location.hash = "#somewhere");
+//
+// Removing an entry finishes later (history.go is asynchronous), so code that
+// changes the URL or reloads right after closing a dialog must use afterBack,
+// or the pending "back" would undo that change.
+
+const openDialogs = []; // dialogs that have a history entry, oldest first
+let backSteps = 0;      // entries to remove at the end of this task
+let traversing = false; // a history.go(-n) of ours hasn't finished yet
+const waiting = [];
+
+function removeEntries(n) {
+  if (!backSteps) queueMicrotask(() => {
+    const steps = backSteps;
+    backSteps = 0;
+    traversing = true;
+    history.go(-steps);
+    // Never stay stuck if the browser doesn't report the move.
+    setTimeout(() => traversing && finishTraversal(), 1000);
+  });
+  backSteps += n;
+}
+
+function finishTraversal() {
+  traversing = false;
+  for (const fn of waiting.splice(0)) fn();
+}
+
+addEventListener("popstate", () => {
+  if (traversing) return finishTraversal();
+  // The user pressed back: close the dialogs whose entries are gone.
+  const depth = history.state?.dialogs ?? 0;
+  while (openDialogs.length > depth) openDialogs.pop().close();
+});
+
+/// Give `dialog` a history entry whenever it's opened with showModal().
+export function closeOnBack(dialog) {
+  const showModal = dialog.showModal.bind(dialog);
+  dialog.showModal = () => {
+    if (dialog.open) return;
+    showModal();
+    openDialogs.push(dialog);
+    history.pushState({ dialogs: openDialogs.length }, "");
+  };
+  dialog.addEventListener("close", () => {
+    const i = openDialogs.lastIndexOf(dialog);
+    if (i < 0) return; // closed by the back button: its entry is already gone
+    // Closing a dialog also drops those opened on top of it.
+    removeEntries(openDialogs.length - i);
+    openDialogs.length = i;
+  });
+}
+
+/// Run `fn` once the history entries of closed dialogs are removed.
+export function afterBack(fn) {
+  if (backSteps || traversing) waiting.push(fn);
+  else fn();
+}

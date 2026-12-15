@@ -127,8 +127,19 @@ def edit(page, title, **fields):
     expect(page.locator("#editor")).to_be_hidden()
 
 
+def dialog_entries_gone(page):
+    """Wait until the history entry of a closed dialog is removed (see apps.js)."""
+    for _ in range(100):
+        if page.evaluate("history.state") is None:
+            return
+        page.wait_for_timeout(20)
+    raise AssertionError("a closed dialog left a history entry")
+
+
 def open_list(page, name):
-    page.locator("#lists .list-tab", has_text=name).click()
+    tab = page.locator("#lists .list-tab", has_text=name)
+    if tab.get_attribute("aria-current") != "page":  # tapping the open list renames it
+        tab.click()
     expect(page.locator("#list-title")).to_have_text(name)
 
 
@@ -414,7 +425,28 @@ with sync_playwright() as p:
     page.click("#list-dialog button[type=submit]")
     expect(page.locator("#list-title")).to_have_text("Groceries for the week")
     expect(page.locator("#lists .list-tab", has_text="Shopping list")).to_have_count(0)
-    step("rename a list")
+    page.locator("#lists .list-tab[aria-current=page]").click()
+    expect(page.locator("#list-heading")).to_have_text("Rename list")
+    expect(page.locator("#list-dialog [name=name]")).to_have_value("Groceries for the week")
+    page.click("#cancel-list")
+    step("rename a list (Rename button, or tap the open list's tab)")
+
+    # Android's back button closes what's open instead of leaving the app.
+    url = page.url
+    page.click("#list-edit")
+    expect(page.locator("#list-dialog")).to_be_visible()
+    page.go_back()
+    expect(page.locator("#list-dialog")).to_be_hidden()
+    expect(page.locator("#todo-view")).to_be_visible()
+    assert page.url == url, page.url
+    page.click("#menu-button")
+    page.go_back()
+    expect(page.locator("#menu")).to_be_hidden()
+    row(page, "Free-range eggs").get_by_role("button", name="Edit", exact=True).click()
+    page.click("#cancel-todo")  # closed without back: its history entry goes too
+    expect(page.locator("#editor")).to_be_hidden()
+    dialog_entries_gone(page)
+    step("the back button closes dialogs; closing them otherwise leaves no extra history")
 
     edit(page, "Bread and butter", list="Todo")
     expect(titles(page)).to_have_text(["Free-range eggs"])
@@ -423,9 +455,13 @@ with sync_playwright() as p:
     row(page, "Bread and butter").get_by_role("button", name="Delete", exact=True).click()
     step("move a todo to another list from its editor")
 
+    before = page.url
     page.click("#new-list")
     page.fill("#list-dialog [name=name]", "Work stuff")
     page.click("#list-dialog button[type=submit]")
+    expect(page.locator("#list-title")).to_have_text("Work stuff")
+    dialog_entries_gone(page)
+    assert page.url != before and "#list/" in page.url, page.url  # the new list is open
     add(page, "Prepare the slides")
 
     open_list(page, "Todo")

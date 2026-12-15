@@ -3,7 +3,7 @@ import * as store from "/store.js";
 import * as v from "/views.js";
 import { expandAll } from "/recurrence.js";
 import * as series from "/series.js";
-import { appLinks } from "/apps.js";
+import { appLinks, closeOnBack, afterBack } from "/apps.js";
 
 const $ = (sel) => document.querySelector(sel);
 const viewRoot = $("#view");
@@ -12,6 +12,7 @@ const form = $("#editor-form");
 const menu = $("#menu");
 $("#menu-apps").append(appLinks("calendar")); // switch to the other apps
 const scopeDialog = $("#scope");
+for (const dialog of [editor, menu, scopeDialog]) closeOnBack(dialog);
 
 const state = { view: "week", date: new Date(), events: [], user: null };
 
@@ -48,7 +49,7 @@ function readHash() {
   state.view = name ?? localStorage.getItem("view") ?? "week";
   state.date = date ? v.parseYmd(date) : new Date();
 }
-const go = (view, date) => (location.hash = `#${view}/${v.ymd(date)}`);
+const go = (view, date) => afterBack(() => (location.hash = `#${view}/${v.ymd(date)}`));
 window.addEventListener("hashchange", () => {
   readHash();
   render();
@@ -433,7 +434,7 @@ $("#delete-event").onclick = async () => {
   editor.close();
 };
 $("#cancel-event").onclick = () => editor.close();
-editor.addEventListener("close", () => reloadAfterEdit && location.reload());
+editor.addEventListener("close", () => reloadAfterEdit && afterBack(() => location.reload()));
 
 // ---- Menu: sync, notifications, install, logout ----
 
