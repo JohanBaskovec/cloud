@@ -273,6 +273,7 @@ with sync_playwright() as p:
     save(a, "This event")
     expect(a.locator(".month .chip", has_text="Book club (February)")).to_be_visible()
     expect(a.locator("#sync-status")).to_contain_text("2 to sync")  # the series (skips that date) and the new event
+    dialog_entries_gone(a)  # else newer Chromium may cancel the reload
     a.reload()
     expect(a.locator("#app")).to_be_visible()
     show(a, "month", "2027-02-01")

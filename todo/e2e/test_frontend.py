@@ -594,6 +594,7 @@ with sync_playwright() as p:
     menu(page)
     button(page, "Log out").click()
     expect(button(page, "Create account")).to_be_visible()
+    dialog_entries_gone(page)  # else newer Chromium may cancel the reload
     page.reload()
     expect(button(page, "Create account")).to_be_visible()
     assert local(page) == [], local(page)
