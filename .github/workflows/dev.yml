@@ -25,7 +25,8 @@ jobs:
       # As root: the tests use the same paths as the server.
       - run: sudo -H bash scripts/cloud-setup.sh
       - run: sudo -H scripts/ci-run.sh scripts/test-local.sh
-      - run: sudo -H scripts/ci-run.sh scripts/test-local.sh firefox
+      # Firefox refuses to run as root with the runtime folder of another user.
+      - run: sudo -H env -u XDG_RUNTIME_DIR scripts/ci-run.sh scripts/test-local.sh firefox
 
   android-tests:
     runs-on: ubuntu-24.04
