@@ -25,9 +25,15 @@ step "Ubuntu packages"
 export DEBIAN_FRONTEND=noninteractive
 packages=(curl ca-certificates unzip sqlite3 argon2 python3-venv)
 command -v cc >/dev/null || packages+=(build-essential)
-command -v javac >/dev/null || packages+=(openjdk-21-jdk-headless)
+# Robolectric (the Android tests) needs Java 21 for Android 16.
+java_ok() { [ "$(javac -version 2>&1 | sed -nE 's/^javac ([0-9]+).*/\1/p')" -ge 21 ] 2>/dev/null; }
+java_ok || packages+=(openjdk-21-jdk-headless)
 apt-get update -q
 apt-get install -qy --no-install-recommends "${packages[@]}" >/dev/null
+# An older Java was already there and is still the default.
+java_ok || for tool in java javac; do
+    update-alternatives --set $tool /usr/lib/jvm/java-21-openjdk-amd64/bin/$tool
+done
 
 step "Rust"
 export PATH="$HOME/.cargo/bin:$PATH"
