@@ -54,7 +54,9 @@ def synced(page):
 
 
 def gradle(test):
-    env = os.environ | {"TODO_URL": BASE, "E2E_USER": USER, "E2E_PASSWORD": PASSWORD, "ANDROID_HOME": "/opt/android-sdk"}
+    # UTF-8, or Java reads the password's "é" from the environment as "?" under a POSIX locale.
+    env = os.environ | {"TODO_URL": BASE, "E2E_USER": USER, "E2E_PASSWORD": PASSWORD, "ANDROID_HOME": "/opt/android-sdk",
+                        "LC_ALL": "C.UTF-8"}
     done = subprocess.run(["./gradlew", ":app:testDebugUnitTest", "--rerun", "--tests", test, "-q", *sys.argv[1:]],
                           cwd=ROOT / "android", env=env)
     if done.returncode:
