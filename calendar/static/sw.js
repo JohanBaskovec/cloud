@@ -4,7 +4,7 @@
 
 const CACHE = "calendar-__VERSION__";
 const FILES = [
-  "/", "/style.css", "/app.js", "/store.js", "/views.js", "/auth.js", "/e2ee.js",
+  "/", "/style.css", "/app.js", "/store.js", "/views.js", "/recurrence.js", "/series.js", "/auth.js", "/e2ee.js", "/apps.js", "/apps.css",
   "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png",
 ];
 
@@ -53,6 +53,9 @@ function describe(data) {
   return `${day}${time.format(start)} – ${time.format(new Date(data.end))}`;
 }
 
+// For a repeating event, start/end are those of the occurrence the reminder
+// is for (the device computed them, see recurrence.js upcomingReminders).
+//
 // The server can't read event titles (end-to-end encryption). The reminder
 // carries the encrypted data, which is decrypted here with the key this
 // device unlocked (see e2ee.js); if it was too big to send, the title comes

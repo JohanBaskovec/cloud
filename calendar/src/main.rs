@@ -95,6 +95,8 @@ const ASSETS: &[Asset] = &[
     asset!("app.js", "text/javascript; charset=utf-8"),
     asset!("store.js", "text/javascript; charset=utf-8"),
     asset!("views.js", "text/javascript; charset=utf-8"),
+    asset!("recurrence.js", "text/javascript; charset=utf-8"),
+    asset!("series.js", "text/javascript; charset=utf-8"),
     asset!("sw.js", "text/javascript; charset=utf-8"),
     asset!("manifest.webmanifest", "application/manifest+json"),
     asset!("icon.svg", "image/svg+xml"),
@@ -103,6 +105,8 @@ const ASSETS: &[Asset] = &[
     // Shared with the other apps.
     Asset { name: "auth.js", content_type: "text/javascript; charset=utf-8", body: common::assets::AUTH_JS },
     Asset { name: "e2ee.js", content_type: "text/javascript; charset=utf-8", body: common::assets::E2EE_JS },
+    Asset { name: "apps.js", content_type: "text/javascript; charset=utf-8", body: common::assets::APPS_JS },
+    Asset { name: "apps.css", content_type: "text/css; charset=utf-8", body: common::assets::APPS_CSS },
 ];
 
 /// Hash of all frontend files. The service worker embeds it, so any change to

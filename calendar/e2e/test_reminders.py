@@ -4,7 +4,7 @@ Starts the calendar binary with temporary databases and a local HTTP server
 standing in for Google's/Mozilla's push service. Each message received is
 decrypted with the subscription's private key, exactly as a phone would.
 
-Usage: python test_reminders.py path/to/calendar-binary
+Usage: [APP_PORT=3997 PUSH_PORT=3996] python test_reminders.py path/to/calendar-binary
 """
 
 import base64
@@ -28,7 +28,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 BINARY = sys.argv[1]
-APP_PORT, PUSH_PORT = 3997, 3996
+APP_PORT = int(os.environ.get("APP_PORT", 3997))
+PUSH_PORT = int(os.environ.get("PUSH_PORT", 3996))
 APP = f"http://127.0.0.1:{APP_PORT}"
 
 
@@ -198,6 +199,60 @@ try:
     push_status["code"] = 201
     assert api("POST", "/push/test")["delivered"] == 0  # nothing left to send to
     step("expired subscriptions are removed")
+
+    # ---- Repeating events: devices upload the coming occurrences' reminders ----
+
+    def iso(t):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+    def series(id, title, updated_at, deleted=False):
+        """A weekly series that started a week ago: its next occurrence is in 10 minutes."""
+        first = int(time.time()) - 7 * 86400 + 600
+        repeat = {"freq": "weekly", "interval": 1, "days": [time.localtime(first).tm_wday]}
+        data = encrypt({"title": title, "notes": "", "reminder": 10, "repeat": repeat, "exdates": []},
+                       f"calendar-event:{id}")
+        return {"id": id, "data": "" if deleted else data, "all_day": False, "start": iso(first),
+                "end": iso(first + 1800), "remind_at": None, "deleted": deleted, "updated_at": updated_at}
+
+    def schedule(id, updated_at, remind_in, occurrence_start):
+        return {"id": id, "updated_at": updated_at, "reminders": [{
+            "remind_at": int(time.time()) + remind_in,
+            "start": iso(occurrence_start), "end": iso(occurrence_start + 1800)}]}
+
+    # (The device's subscription was removed by the previous check.)
+    api("POST", "/push/subscribe", {"endpoint": endpoint, "keys": {"p256dh": b64url(ua_public), "auth": b64url(auth_secret)}})
+    n = len(received)
+    weekly = str(uuid.uuid4())
+    next_week = int(time.time()) + 600
+    first_schedule = schedule(weekly, 1000, 3, next_week)
+    api("POST", "/sync", {"cursor": 0, "changes": [series(weekly, "Standup", 1000)], "schedules": [first_schedule]})
+    assert wait_for(n + 1, 30), "occurrence reminder not sent"
+    payload = received[n]["payload"]
+    assert payload["id"] == weekly and payload["start"] == iso(next_week), (payload, iso(next_week))
+    assert decrypt_data(payload["data"], f"calendar-event:{weekly}")["title"] == "Standup"
+    step("a later occurrence's reminder is sent, with that occurrence's times")
+
+    # Uploaded again (as devices do every few hours): not sent twice. A
+    # schedule computed from an old version of the series is ignored. And a
+    # series deleted before its reminder is due sends nothing.
+    other = str(uuid.uuid4())
+    api("POST", "/sync", {"cursor": 0, "changes": [series(other, "Gym", 1000)], "schedules": [
+        first_schedule,
+        schedule(weekly, 999, 2, next_week + 3600),  # stale: the series is at version 1000
+        schedule(other, 1000, 10, next_week),
+    ]})
+    api("POST", "/sync", {"cursor": 0, "changes": [series(other, "Gym", 2000, deleted=True)]})
+    time.sleep(20)
+    assert len(received) == n + 1, [m["payload"] for m in received[n + 1 :]]
+    step("not sent twice; stale schedules and deleted series send nothing")
+
+    api("POST", "/sync", {"cursor": 0, "changes": [series(weekly, "Standup (moved)", 2000)],
+                          "schedules": [schedule(weekly, 2000, 3, next_week + 3600)]})
+    assert wait_for(n + 2, 30), "moved occurrence's reminder not sent"
+    payload = received[n + 1]["payload"]
+    assert payload["start"] == iso(next_week + 3600), payload
+    assert decrypt_data(payload["data"], f"calendar-event:{weekly}")["title"] == "Standup (moved)"
+    step("moving a series re-arms its occurrences' reminders")
 
     print("\nAll reminder checks passed.")
 finally:

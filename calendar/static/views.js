@@ -1,5 +1,6 @@
 // Month, week and day views. Pure rendering: callbacks in `ctx` handle clicks.
 //   ctx = { date, events, onOpenDay(date), onOpenEvent(event), onNewAt(date) }
+// `events` has the occurrences of repeating events, not the series themselves.
 
 // ---- Dates (local time; weeks start on Monday) ----
 
@@ -65,6 +66,9 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 
+/// "↻" after the title of a repeating event's occurrence.
+const repeatMark = (ev) => (ev.repeat ? h("span", { class: "repeat-mark", title: "Repeats" }, "↻") : null);
+
 function chip(ev, ctx, day) {
   const [s] = eventRange(ev);
   const showTime = !ev.all_day && sameDay(s, day);
@@ -74,7 +78,7 @@ function chip(ev, ctx, day) {
       e.stopPropagation();
       ctx.onOpenEvent(ev);
     },
-  }, showTime ? h("span", { class: "chip-time" }, formatTime(s)) : null, ev.title);
+  }, showTime ? h("span", { class: "chip-time" }, formatTime(s)) : null, ev.title, repeatMark(ev));
 }
 
 // ---- Month ----
@@ -195,7 +199,7 @@ function renderTimeGrid(root, ctx, days) {
           evt.stopPropagation();
           ctx.onOpenEvent(ev);
         },
-      }, h("strong", {}, ev.title), h("span", {}, `${formatTime(s)} – ${formatTime(e)}`)));
+      }, h("strong", {}, ev.title, repeatMark(ev)), h("span", { class: "tg-time" }, `${formatTime(s)} – ${formatTime(e)}`)));
     }
     if (sameDay(day, today)) {
       col.append(h("div", { class: "now-line", style: { top: `${(minutesOfDay(today) / 60) * HOUR_PX}px` } }));

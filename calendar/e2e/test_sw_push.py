@@ -99,5 +99,26 @@ with sync_playwright() as p:
     assert wait_notification(local_id)["title"] == "Local only title"
     step("without data, the title comes from the device's own copy")
 
+    # A repeating event: the server sends the times of the occurrence the
+    # reminder is for; the notification shows that day, not the series' first.
+    page.click("#add")
+    page.fill("[name=title]", "Weekly yoga")
+    page.select_option("[name=repeat]", "weekly")
+    page.click("#editor button[type=submit]")
+    expect(page.locator("#editor")).to_be_hidden()
+    series_id = page.evaluate("""() => new Promise(r => {
+        const q = indexedDB.open('calendar'); q.onsuccess = () => {
+          const g = q.result.transaction('events').objectStore('events').getAll();
+          g.onsuccess = () => r(g.result.find(e => e.title === 'Weekly yoga' && e.repeat)?.id); };
+      })""")
+    assert series_id, "series not in the local database"
+    occurrence = "2027-03-31T08:00:00Z"
+    push({"id": series_id, "data": None, "all_day": False, "start": occurrence, "end": "2027-03-31T09:00:00Z"})
+    n = wait_notification(series_id)
+    day = page.evaluate("""s => new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
+                                 .format(new Date(s))""", occurrence)
+    assert n["title"] == "Weekly yoga" and n["body"].startswith(day + ","), (n, day)
+    step("a repeating event's reminder shows the occurrence's day and time")
+
     browser.close()
 print("\nAll service worker push checks passed.")

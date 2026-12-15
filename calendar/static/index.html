@@ -8,6 +8,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/apps.css">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -46,6 +47,26 @@
         <input type="time" name="end_time" class="time" aria-label="End time">
       </div>
       <label>Reminder <select name="reminder"></select></label>
+      <div id="repeat-section">
+        <label>Repeat <select name="repeat"></select></label>
+        <div id="repeat-details" hidden>
+          <div class="row every">
+            <span>Every</span>
+            <input type="number" name="interval" min="1" max="99" inputmode="numeric" aria-label="Repeat every">
+            <span id="interval-unit"></span>
+          </div>
+          <div id="repeat-days" class="weekdays" role="group" aria-label="Repeat on"></div>
+          <div class="row ends">
+            <select name="ends" aria-label="Ends">
+              <option value="never">Never ends</option>
+              <option value="until">Ends on</option>
+              <option value="count">Ends after</option>
+            </select>
+            <input type="date" name="until" aria-label="Last date">
+            <span id="count-input" class="row"><input type="number" name="count" min="1" max="999" inputmode="numeric" aria-label="Number of times"> times</span>
+          </div>
+        </div>
+      </div>
       <textarea name="notes" rows="3" placeholder="Notes" maxlength="10000"></textarea>
       <p id="editor-error" class="error" role="alert"></p>
       <div class="row">
@@ -57,7 +78,21 @@
     </form>
   </dialog>
 
+  <!-- Asked when changing or deleting an occurrence of a repeating event. -->
+  <dialog id="scope">
+    <form method="dialog">
+      <h2 id="scope-title"></h2>
+      <div class="choices">
+        <button value="one">This event</button>
+        <button value="following">This and following events</button>
+        <button value="all">All events</button>
+        <button value="" class="secondary">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="menu">
+    <div id="menu-apps"></div>
     <p>Logged in as <strong id="menu-user"></strong></p>
     <p class="row"><span id="menu-sync" class="spacer"></span><button id="sync-now" class="secondary small">Sync now</button></p>
     <h2>Reminders</h2>

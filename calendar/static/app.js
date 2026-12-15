@@ -1,12 +1,17 @@
 import * as auth from "/auth.js";
 import * as store from "/store.js";
 import * as v from "/views.js";
+import { expandAll } from "/recurrence.js";
+import * as series from "/series.js";
+import { appLinks } from "/apps.js";
 
 const $ = (sel) => document.querySelector(sel);
 const viewRoot = $("#view");
 const editor = $("#editor");
 const form = $("#editor-form");
 const menu = $("#menu");
+$("#menu-apps").append(appLinks("calendar")); // switch to the other apps
+const scopeDialog = $("#scope");
 
 const state = { view: "week", date: new Date(), events: [], user: null };
 
@@ -96,7 +101,7 @@ function render() {
   const scroll = v.scrollPosition(viewRoot);
   const ctx = {
     date: state.date,
-    events: state.events,
+    events: expandAll(state.events, ...visibleRange()), // repeating events: their occurrences
     onOpenDay: (d) => go("day", d),
     onOpenEvent: (ev) => openEditor(ev),
     onNewAt: (at) => openEditor(null, at),
@@ -113,6 +118,16 @@ function render() {
     }
   }
   lastScreen = screen;
+}
+
+/// [from, to) of the days on screen (the month view shows 6 whole weeks).
+function visibleRange() {
+  const from = {
+    month: () => v.startOfWeek(new Date(state.date.getFullYear(), state.date.getMonth(), 1)),
+    week: () => v.startOfWeek(state.date),
+    day: () => v.startOfDay(state.date),
+  }[state.view]();
+  return [from, v.addDays(from, { month: 42, week: 7, day: 1 }[state.view])];
 }
 
 async function reload() {
@@ -157,6 +172,93 @@ let reloadAfterEdit = false;
 const hhmm = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 const field = (name) => form.elements[name];
 
+// Repeat: the labels follow the start date ("Monthly on day 15").
+const fmtLong = (opts) => new Intl.DateTimeFormat(undefined, opts);
+function repeatOptions(start) {
+  return [
+    ["", "Does not repeat"],
+    ["daily", "Daily"],
+    ["weekly", "Weekly"],
+    ["monthly", `Monthly on day ${start.getDate()}`],
+    ["yearly", `Yearly on ${fmtLong({ day: "numeric", month: "long" }).format(start)}`],
+  ];
+}
+const UNITS = { daily: ["day", "days"], weekly: ["week", "weeks"], monthly: ["month", "months"], yearly: ["year", "years"] };
+
+// Weekday toggles for weekly repeats, Monday first.
+$("#repeat-days").append(...[1, 2, 3, 4, 5, 6, 0].map((day) => {
+  const date = new Date(2024, 0, day || 7); // 1 Jan 2024 was a Monday
+  const input = Object.assign(document.createElement("input"), { type: "checkbox", name: "day", value: day });
+  input.setAttribute("aria-label", fmtLong({ weekday: "long" }).format(date));
+  const letter = Object.assign(document.createElement("span"), { textContent: fmtLong({ weekday: "narrow" }).format(date) });
+  const label = Object.assign(document.createElement("label"), { className: "day" });
+  label.append(input, letter);
+  return label;
+}));
+const dayBoxes = () => [...form.querySelectorAll("[name=day]")];
+const checkedDays = () => dayBoxes().filter((b) => b.checked).map((b) => Number(b.value));
+const setDays = (days) => dayBoxes().forEach((b) => (b.checked = days.includes(Number(b.value))));
+
+function fillRepeat(rule, start) {
+  field("repeat").replaceChildren(...repeatOptions(start).map(([value, label]) => new Option(label, value)));
+  field("repeat").value = rule?.freq ?? "";
+  field("interval").value = rule?.interval ?? 1;
+  setDays(rule?.freq === "weekly" ? rule.days : [start.getDay()]);
+  field("ends").value = rule?.until ? "until" : rule?.count ? "count" : "never";
+  field("until").value = rule?.until ?? "";
+  field("count").value = rule?.count ?? 10;
+  showRepeatFields();
+}
+
+function showRepeatFields() {
+  const freq = field("repeat").value;
+  const ends = field("ends").value;
+  $("#repeat-details").hidden = !freq;
+  $("#repeat-days").hidden = freq !== "weekly";
+  field("until").hidden = ends !== "until";
+  $("#count-input").hidden = ends !== "count";
+  const units = UNITS[freq];
+  if (units) $("#interval-unit").textContent = units[Number(field("interval").value) === 1 ? 0 : 1];
+}
+
+field("repeat").onchange = field("interval").oninput = showRepeatFields;
+field("ends").onchange = () => {
+  // A sensible first guess: three months after the start.
+  if (field("ends").value === "until" && !field("until").value) {
+    const start = readDateTime("start") ?? new Date();
+    field("until").value = v.ymd(new Date(start.getFullYear(), start.getMonth() + 3, start.getDate()));
+  }
+  showRepeatFields();
+};
+
+/// The start date moved: the repeat labels follow, and so does a weekly
+/// repeat's day if it was just the start's weekday.
+function startDateChanged(oldStart, newStart) {
+  const freq = field("repeat").value;
+  if (oldStart && checkedDays().join() === String(oldStart.getDay())) setDays([newStart.getDay()]);
+  field("repeat").replaceChildren(...repeatOptions(newStart).map(([value, label]) => new Option(label, value)));
+  field("repeat").value = freq;
+}
+
+/// The repeat rule in the form (null: doesn't repeat), or an error message.
+function readRule(startDate) {
+  const freq = field("repeat").value;
+  if (!freq || $("#repeat-section").hidden) return { rule: null };
+  const int = (name, max) => Math.min(max, Math.max(1, Math.round(Number(field(name).value)) || 1));
+  const rule = { freq, interval: int("interval", 99) };
+  if (freq === "weekly") {
+    rule.days = checkedDays();
+    if (!rule.days.length) return { error: "Pick the days it repeats on." };
+  }
+  if (field("ends").value === "until") {
+    rule.until = field("until").value;
+    if (!rule.until) return { error: "Pick the date it repeats until." };
+    if (rule.until < startDate) return { error: "The repeat can't end before the start." };
+  }
+  if (field("ends").value === "count") rule.count = int("count", 999);
+  return { rule };
+}
+
 function defaultStart() {
   const now = new Date();
   const d = v.sameDay(state.date, now) ? now : new Date(state.date);
@@ -179,6 +281,7 @@ function readDateTime(which) {
   return date ? new Date(`${date}T${time}`) : null; // no offset: local time
 }
 
+/// `ev`: an event, or an occurrence of a repeating one (then it has `occurrence`).
 function openEditor(ev, at) {
   editing = ev;
   if (ev) {
@@ -188,6 +291,7 @@ function openEditor(ev, at) {
     field("notes").value = ev.notes ?? "";
     field("reminder").value = ev.reminder ?? "";
     setRange(s, ev.all_day ? v.addDays(e, -1) : e); // all-day end is shown inclusive
+    fillRepeat(ev.repeat, s);
   } else {
     const start = at ?? defaultStart();
     field("title").value = "";
@@ -195,7 +299,10 @@ function openEditor(ev, at) {
     field("notes").value = "";
     field("reminder").value = "";
     setRange(start, new Date(start.getTime() + 3600_000));
+    fillRepeat(null, start);
   }
+  // A changed occurrence of a series is one event: it doesn't repeat itself.
+  $("#repeat-section").hidden = !!ev?.series_id;
   $("#editor-title").textContent = ev ? "Edit event" : "New event";
   $("#delete-event").hidden = !ev;
   $("#editor-error").textContent = "";
@@ -216,28 +323,29 @@ for (const name of ["start_date", "start_time"]) {
       field("end_date").value = v.ymd(newEnd);
       field("end_time").value = hhmm(newEnd);
     }
+    if (start) startDateChanged(lastStart, start);
     lastStart = start;
   });
 }
 
-form.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const fail = (msg) => ($("#editor-error").textContent = msg);
+/// The form as a draft {title, notes, all_day, start, end, reminder, repeat},
+/// or null after showing what's wrong.
+function readDraft() {
+  const fail = (msg) => void ($("#editor-error").textContent = msg);
   const title = field("title").value.trim();
   if (!title) return fail("Please enter a title.");
 
   const allDay = field("all_day").checked;
   const startDate = field("start_date").value;
   const endDate = field("end_date").value;
-  let start, startStr, endStr;
+  let startStr, endStr;
   if (allDay) {
     if (!startDate || !endDate) return fail("Please pick the dates.");
     if (endDate < startDate) return fail("The end can't be before the start.");
-    start = v.parseYmd(startDate);
     startStr = startDate;
     endStr = v.ymd(v.addDays(v.parseYmd(endDate), 1)); // stored exclusive
   } else {
-    start = readDateTime("start");
+    const start = readDateTime("start");
     const end = readDateTime("end");
     if (!start || !end || !field("start_time").value || !field("end_time").value) {
       return fail("Please pick the dates and times.");
@@ -246,34 +354,82 @@ form.addEventListener("submit", async (e) => {
     startStr = start.toISOString();
     endStr = end.toISOString();
   }
+  const { rule, error } = readRule(startDate);
+  if (error) return fail(error);
 
-  // The reminder time is computed here, where the time zone is known.
-  // All-day events count from 9:00 on their first day.
-  const reminder = field("reminder").value === "" ? null : Number(field("reminder").value);
-  const base = allDay ? new Date(start.getFullYear(), start.getMonth(), start.getDate(), 9) : start;
-  const remindAt = reminder === null ? null : Math.floor((base.getTime() - reminder * 60_000) / 1000);
-
-  await store.saveEvent({
-    ...editing,
-    id: editing?.id ?? crypto.randomUUID(),
+  return {
     title,
     notes: field("notes").value,
     all_day: allDay,
     start: startStr,
     end: endStr,
-    reminder,
-    remind_at: remindAt,
-    deleted: false,
-  });
+    reminder: field("reminder").value === "" ? null : Number(field("reminder").value),
+    repeat: rule,
+  };
+}
+
+/// "This event", "This and following events" or "All events"; "" if cancelled.
+function askScope(title, { one = true } = {}) {
+  $("#scope-title").textContent = title;
+  scopeDialog.querySelector("[value=one]").hidden = !one;
+  scopeDialog.returnValue = "";
+  scopeDialog.showModal();
+  return new Promise((resolve) =>
+    scopeDialog.addEventListener("close", () => resolve(scopeDialog.returnValue), { once: true }));
+}
+
+/// The current version of the series an occurrence belongs to, and its
+/// changed occurrences.
+function seriesOf(occ) {
+  const s = state.events.find((e) => e.id === occ.id && series.isSeries(e));
+  if (!s) $("#editor-error").textContent = "This event was deleted on another device.";
+  return s && [s, state.events.filter((e) => e.series_id === s.id)];
+}
+
+/// What saving the draft changes: [events to save], or null if cancelled.
+async function changesFor(draft) {
+  if (!editing?.occurrence) return [series.fromDraft(editing ?? { id: crypto.randomUUID() }, draft)];
+  const found = seriesOf(editing);
+  if (!found) return null;
+  const [s, overrides] = found;
+  // A different rule can't apply to just one event.
+  const scope = await askScope("Change repeating event", { one: series.sameRule(draft.repeat, s.repeat) });
+  if (scope === "one") return series.editThis(s, editing, draft);
+  if (scope === "following") return series.editFollowing(s, editing, draft, overrides);
+  if (scope === "all") return series.editAll(s, editing, draft);
+  return null;
+}
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const draft = readDraft();
+  if (!draft) return;
+  const changes = await changesFor(draft);
+  if (!changes) return;
+  await store.saveEvents(changes);
   editor.close();
-  if (reminder !== null && !(await pushEnabledHere())) {
+  if (draft.reminder !== null && !(await pushEnabledHere())) {
     toast("To get this reminder, turn on notifications in the ⋮ menu.");
   }
 });
 
 $("#delete-event").onclick = async () => {
-  if (!confirm(`Delete "${editing.title}"?`)) return;
-  await store.deleteEvent(editing.id);
+  if (!editing.occurrence) {
+    if (!confirm(`Delete "${editing.title}"?`)) return;
+    await store.deleteEvent(editing.id);
+    return editor.close();
+  }
+  const found = seriesOf(editing);
+  if (!found) return;
+  const [s, overrides] = found;
+  const scope = await askScope("Delete repeating event");
+  const changes = {
+    one: () => series.deleteThis(s, editing),
+    following: () => series.deleteFollowing(s, editing, overrides),
+    all: () => series.deleteAll(s, overrides),
+  }[scope]?.();
+  if (!changes) return;
+  await store.saveEvents(changes);
   editor.close();
 };
 $("#cancel-event").onclick = () => editor.close();
