@@ -4,7 +4,7 @@ use std::{str::FromStr, time::Duration};
 
 use axum::{
     Router,
-    http::header,
+    http::{HeaderValue, header},
     response::{IntoResponse, Response},
 };
 use sqlx::{
@@ -32,7 +32,9 @@ pub async fn open_sqlite(url: &str) -> Result<SqlitePool, sqlx::Error> {
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
         .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(10));
+        .busy_timeout(Duration::from_secs(10))
+        // Overwrite deleted data with zeros instead of leaving it in free pages.
+        .pragma("secure_delete", "ON");
     SqlitePoolOptions::new().max_connections(5).connect_with(options).await
 }
 
@@ -80,4 +82,35 @@ pub fn static_file(content_type: &'static str, body: &'static [u8]) -> Response 
         body,
     )
         .into_response()
+}
+
+/// Content-Security-Policy for the apps: only this site's own scripts, styles,
+/// workers and connections, nothing inline, no framing. `'wasm-unsafe-eval'`
+/// only allows compiling WebAssembly (argon2.wasm), not running text as code.
+pub const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; \
+     img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; \
+     base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// Middleware adding the security headers with [`CSP`] to every response:
+/// `.layer(axum::middleware::map_response(server::security_headers))`.
+pub async fn security_headers(mut response: Response) -> Response {
+    add_security_headers(&mut response, CSP);
+    response
+}
+
+/// One of the files shared by all apps (`assets::SHARED`), by URL path.
+pub fn shared_file(path: &str) -> Option<Response> {
+    let name = path.trim_start_matches('/');
+    crate::assets::SHARED
+        .iter()
+        .find(|(n, _, _)| *n == name)
+        .map(|(_, content_type, body)| static_file(content_type, body))
+}
+
+/// Browser security headers, for every response. `csp` is usually [`CSP`].
+pub fn add_security_headers(response: &mut Response, csp: &'static str) {
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(csp));
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
 }

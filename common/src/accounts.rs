@@ -11,6 +11,12 @@
 //! stored here only in locked ("wrapped") form, so the server can't decrypt
 //! anything. A recovery key, shown once at registration, can replace a
 //! forgotten password.
+//!
+//! The browser derives the keys with Argon2id (memory-hard, so password
+//! guessing is expensive even on graphics cards). Accounts created before used
+//! PBKDF2 and are switched over at their next login (`/kdf-upgrade`).
+//! Logins are limited per account (`MAX_FAILED_LOGINS`) on top of nginx's
+//! per-IP limit, so guessing from many addresses doesn't help either.
 
 use std::sync::Arc;
 
@@ -42,6 +48,20 @@ const SESSION_DAYS: i64 = 30;
 const SALT_LEN: usize = 16;
 const AUTH_KEY_LEN: usize = 32;
 const WRAPPED_KEY_LEN: usize = 12 + 32 + 16; // IV + AES-256 key + GCM tag
+
+/// Key derivation, as named in e2ee.js: Argon2id with 64 MiB, 3 passes, 1 lane.
+pub const KDF: &str = "argon2id-65536-3-1";
+/// What accounts created before Argon2 use, until their next login.
+const KDF_LEGACY: &str = "pbkdf2-sha256-600000";
+
+/// After this many failed logins within `FAILED_LOGIN_WINDOW` seconds, the
+/// account refuses logins (even correct ones) until the window has passed.
+const MAX_FAILED_LOGINS: i64 = 10;
+const FAILED_LOGIN_WINDOW: i64 = 15 * 60;
+
+/// Argon2 on the server takes ~20 MiB and some CPU each time: at most this
+/// many at once per app, so a flood of logins can't exhaust the machine.
+static ARGON2_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -130,6 +150,7 @@ where
         .route("/me", get(me))
         .route("/recover/start", post(recover_start))
         .route("/recover/finish", post(recover_finish))
+        .route("/kdf-upgrade", post(kdf_upgrade))
 }
 
 /// Returned after login and by `/me`: everything a device needs to unlock the
@@ -139,6 +160,7 @@ struct Me {
     id: i64,
     username: String,
     salt: String,
+    kdf: String,
     wrapped_key: String,
 }
 
@@ -179,24 +201,28 @@ struct Prelogin {
     username: String,
 }
 
-/// Step 1 of logging in: the salt the browser needs to derive its keys.
-/// Unknown usernames get a fake but stable salt, so nothing is revealed.
+/// Step 1 of logging in: the salt and method the browser needs to derive its
+/// keys. Unknown usernames get a fake but stable salt, so nothing is revealed.
 async fn prelogin(
     State(accounts): State<Accounts>,
     Json(req): Json<Prelogin>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT salt FROM users WHERE username = ? AND salt != ''")
-        .bind(req.username.trim())
-        .fetch_optional(&accounts.0.db)
-        .await?;
-    let salt = row.map(|(s,)| s).unwrap_or_else(|| accounts.fake_salt(&req.username));
-    Ok(Json(serde_json::json!({ "salt": salt })))
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT salt, kdf FROM users WHERE username = ? AND salt != ''")
+            .bind(req.username.trim())
+            .fetch_optional(&accounts.0.db)
+            .await?;
+    let (salt, kdf) = row.unwrap_or_else(|| (accounts.fake_salt(&req.username), KDF.to_string()));
+    Ok(Json(serde_json::json!({ "salt": salt, "kdf": kdf })))
 }
 
 #[derive(Deserialize)]
 struct Register {
     username: String,
     salt: String,
+    /// Missing from pages loaded before Argon2 (they used PBKDF2).
+    #[serde(default)]
+    kdf: String,
     auth_key: String,
     wrapped_key: String,
     recovery_auth: String,
@@ -210,6 +236,7 @@ async fn register(
 ) -> Result<(CookieJar, Json<Me>), AppError> {
     let username = req.username.trim().to_string();
     validate_username(&username)?;
+    check_kdf(&req.kdf)?;
     check_b64("salt", &req.salt, SALT_LEN)?;
     check_b64("auth_key", &req.auth_key, AUTH_KEY_LEN)?;
     check_b64("wrapped_key", &req.wrapped_key, WRAPPED_KEY_LEN)?;
@@ -219,12 +246,13 @@ async fn register(
     let auth_hash = hash_secret(req.auth_key).await?;
     let recovery_auth_hash = hash_secret(req.recovery_auth).await?;
     let result = sqlx::query(
-        "INSERT INTO users (username, auth_hash, salt, wrapped_key, recovery_auth_hash, recovery_wrapped_key)
-         VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO users (username, auth_hash, salt, kdf, wrapped_key, recovery_auth_hash, recovery_wrapped_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&username)
     .bind(&auth_hash)
     .bind(&req.salt)
+    .bind(KDF)
     .bind(&req.wrapped_key)
     .bind(&recovery_auth_hash)
     .bind(&req.recovery_wrapped_key)
@@ -239,7 +267,7 @@ async fn register(
     };
 
     let jar = start_session(&accounts, jar, id).await?;
-    Ok((jar, Json(Me { id, username, salt: req.salt, wrapped_key: req.wrapped_key })))
+    Ok((jar, Json(Me { id, username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key })))
 }
 
 #[derive(Deserialize)]
@@ -254,6 +282,7 @@ struct UserRow {
     username: String,
     auth_hash: String,
     salt: String,
+    kdf: String,
     wrapped_key: String,
     recovery_auth_hash: String,
     recovery_wrapped_key: String,
@@ -261,7 +290,7 @@ struct UserRow {
 
 async fn find_user(accounts: &Accounts, username: &str) -> Result<Option<UserRow>, AppError> {
     Ok(sqlx::query_as(
-        "SELECT id, username, auth_hash, salt, wrapped_key, recovery_auth_hash, recovery_wrapped_key
+        "SELECT id, username, auth_hash, salt, kdf, wrapped_key, recovery_auth_hash, recovery_wrapped_key
          FROM users WHERE username = ? AND salt != ''",
     )
     .bind(username.trim())
@@ -283,15 +312,45 @@ async fn login(
     Json(req): Json<Login>,
 ) -> Result<(CookieJar, Json<Me>), AppError> {
     let user = find_user(&accounts, &req.username).await?;
+    if let Some(user) = &user {
+        count_login_attempt(&accounts, user.id).await?;
+    }
     if !verify(&accounts, req.auth_key, user.as_ref().map(|u| u.auth_hash.as_str())).await? {
         return Err(AppError::InvalidCredentials);
     }
     let user = user.expect("verified");
+    login_succeeded(&accounts, user.id).await?;
     sqlx::query("DELETE FROM sessions WHERE expires_at <= unixepoch()")
         .execute(&accounts.0.db)
         .await?;
     let jar = start_session(&accounts, jar, user.id).await?;
-    Ok((jar, Json(Me { id: user.id, username: user.username, salt: user.salt, wrapped_key: user.wrapped_key })))
+    let me = Me { id: user.id, username: user.username, salt: user.salt, kdf: user.kdf, wrapped_key: user.wrapped_key };
+    Ok((jar, Json(me)))
+}
+
+/// Count an attempt before checking it (so parallel guesses are counted too),
+/// and refuse if the account has had too many failures recently.
+async fn count_login_attempt(accounts: &Accounts, user_id: i64) -> Result<(), AppError> {
+    let (attempts,): (i64,) = sqlx::query_as(
+        "UPDATE users SET
+           failed_logins = CASE WHEN failed_logins_since <= unixepoch() - ?1 THEN 1 ELSE failed_logins + 1 END,
+           failed_logins_since = CASE WHEN failed_logins_since <= unixepoch() - ?1 THEN unixepoch() ELSE failed_logins_since END
+         WHERE id = ?2 RETURNING failed_logins",
+    )
+    .bind(FAILED_LOGIN_WINDOW)
+    .bind(user_id)
+    .fetch_one(&accounts.0.db)
+    .await?;
+    if attempts > MAX_FAILED_LOGINS {
+        tracing::warn!("login refused for user {user_id}: too many failed attempts");
+        return Err(AppError::AccountLocked);
+    }
+    Ok(())
+}
+
+async fn login_succeeded(accounts: &Accounts, user_id: i64) -> Result<(), AppError> {
+    sqlx::query("UPDATE users SET failed_logins = 0 WHERE id = ?").bind(user_id).execute(&accounts.0.db).await?;
+    Ok(())
 }
 
 async fn logout(State(accounts): State<Accounts>, jar: CookieJar) -> Result<CookieJar, AppError> {
@@ -308,12 +367,12 @@ async fn logout(State(accounts): State<Accounts>, jar: CookieJar) -> Result<Cook
 /// Also used by a device that is logged in (shared cookie) but doesn't have
 /// the data key yet: it unlocks it with the password, locally.
 async fn me(State(accounts): State<Accounts>, user: AuthUser) -> Result<Json<Me>, AppError> {
-    let (salt, wrapped_key): (String, String) =
-        sqlx::query_as("SELECT salt, wrapped_key FROM users WHERE id = ?")
+    let (salt, kdf, wrapped_key): (String, String, String) =
+        sqlx::query_as("SELECT salt, kdf, wrapped_key FROM users WHERE id = ?")
             .bind(user.id)
             .fetch_one(&accounts.0.db)
             .await?;
-    Ok(Json(Me { id: user.id, username: user.username, salt, wrapped_key }))
+    Ok(Json(Me { id: user.id, username: user.username, salt, kdf, wrapped_key }))
 }
 
 #[derive(Deserialize)]
@@ -340,6 +399,8 @@ struct RecoverFinish {
     username: String,
     recovery_auth: String,
     salt: String,
+    #[serde(default)]
+    kdf: String,
     auth_key: String,
     wrapped_key: String,
 }
@@ -351,6 +412,7 @@ async fn recover_finish(
     jar: CookieJar,
     Json(req): Json<RecoverFinish>,
 ) -> Result<(CookieJar, Json<Me>), AppError> {
+    check_kdf(&req.kdf)?;
     check_b64("salt", &req.salt, SALT_LEN)?;
     check_b64("auth_key", &req.auth_key, AUTH_KEY_LEN)?;
     check_b64("wrapped_key", &req.wrapped_key, WRAPPED_KEY_LEN)?;
@@ -362,9 +424,10 @@ async fn recover_finish(
 
     let auth_hash = hash_secret(req.auth_key).await?;
     let mut tx = accounts.0.db.begin().await?;
-    sqlx::query("UPDATE users SET auth_hash = ?, salt = ?, wrapped_key = ? WHERE id = ?")
+    sqlx::query("UPDATE users SET auth_hash = ?, salt = ?, kdf = ?, wrapped_key = ?, failed_logins = 0 WHERE id = ?")
         .bind(&auth_hash)
         .bind(&req.salt)
+        .bind(KDF)
         .bind(&req.wrapped_key)
         .bind(user.id)
         .execute(&mut *tx)
@@ -373,7 +436,62 @@ async fn recover_finish(
     tx.commit().await?;
 
     let jar = start_session(&accounts, jar, user.id).await?;
-    Ok((jar, Json(Me { id: user.id, username: user.username, salt: req.salt, wrapped_key: req.wrapped_key })))
+    let me = Me { id: user.id, username: user.username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key };
+    Ok((jar, Json(me)))
+}
+
+#[derive(Deserialize)]
+struct KdfUpgrade {
+    /// The login key derived the old way, to prove the password is known (a
+    /// stolen session cookie alone must not be able to replace it).
+    auth_key: String,
+    salt: String,
+    kdf: String,
+    new_auth_key: String,
+    wrapped_key: String,
+}
+
+/// Switch an account from PBKDF2 to Argon2id, right after logging in with the
+/// password: same password and data key, new salt, login key and wrapped key.
+async fn kdf_upgrade(
+    State(accounts): State<Accounts>,
+    user: AuthUser,
+    Json(req): Json<KdfUpgrade>,
+) -> Result<Json<Me>, AppError> {
+    check_kdf(&req.kdf)?;
+    check_b64("salt", &req.salt, SALT_LEN)?;
+    check_b64("new_auth_key", &req.new_auth_key, AUTH_KEY_LEN)?;
+    check_b64("wrapped_key", &req.wrapped_key, WRAPPED_KEY_LEN)?;
+    let (auth_hash, kdf): (String, String) = sqlx::query_as("SELECT auth_hash, kdf FROM users WHERE id = ?")
+        .bind(user.id)
+        .fetch_one(&accounts.0.db)
+        .await?;
+    if kdf != KDF_LEGACY {
+        return Err(AppError::Conflict("already upgraded".into()));
+    }
+    count_login_attempt(&accounts, user.id).await?;
+    if !verify_secret(req.auth_key, auth_hash).await? {
+        return Err(AppError::InvalidCredentials);
+    }
+    login_succeeded(&accounts, user.id).await?;
+    let new_hash = hash_secret(req.new_auth_key).await?;
+    // Only if nothing changed meanwhile (e.g. another app upgrading at once).
+    let updated = sqlx::query(
+        "UPDATE users SET auth_hash = ?, salt = ?, kdf = ?, wrapped_key = ? WHERE id = ? AND kdf = ?",
+    )
+    .bind(&new_hash)
+    .bind(&req.salt)
+    .bind(KDF)
+    .bind(&req.wrapped_key)
+    .bind(user.id)
+    .bind(KDF_LEGACY)
+    .execute(&accounts.0.db)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::Conflict("already upgraded".into()));
+    }
+    tracing::info!("user {} switched to {KDF}", user.id);
+    Ok(Json(Me { id: user.id, username: user.username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key }))
 }
 
 // ---- Helpers ----
@@ -401,6 +519,7 @@ fn hash_token(token: &str) -> String {
 
 /// Argon2 is deliberately slow, so run it off the async worker threads.
 async fn hash_secret(secret: String) -> Result<String, AppError> {
+    let _slot = ARGON2_SLOTS.acquire().await.map_err(|e| AppError::Internal(e.to_string()))?;
     tokio::task::spawn_blocking(move || {
         Argon2::default()
             .hash_password(secret.as_bytes())
@@ -412,6 +531,7 @@ async fn hash_secret(secret: String) -> Result<String, AppError> {
 }
 
 async fn verify_secret(secret: String, stored_hash: String) -> Result<bool, AppError> {
+    let _slot = ARGON2_SLOTS.acquire().await.map_err(|e| AppError::Internal(e.to_string()))?;
     tokio::task::spawn_blocking(move || {
         let parsed = PasswordHash::new(&stored_hash)
             .map_err(|e| AppError::Internal(format!("bad stored hash: {e}")))?;
@@ -419,6 +539,16 @@ async fn verify_secret(secret: String, stored_hash: String) -> Result<bool, AppE
     })
     .await
     .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+/// New keys must be made the current way. An old page (loaded before the
+/// switch to Argon2) sends nothing here and is asked to reload.
+fn check_kdf(kdf: &str) -> Result<(), AppError> {
+    if kdf == KDF {
+        Ok(())
+    } else {
+        Err(AppError::BadRequest("This page is out of date. Please reload it and try again.".into()))
+    }
 }
 
 fn check_b64(name: &str, value: &str, len: usize) -> Result<(), AppError> {

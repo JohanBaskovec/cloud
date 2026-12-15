@@ -14,6 +14,23 @@ pub mod assets {
     pub const E2EE_JS: &[u8] = include_bytes!("../static/e2ee.js");
     /// Login, registration, unlock and recovery screens.
     pub const AUTH_JS: &[u8] = include_bytes!("../static/auth.js");
+    /// Runs Argon2id (key derivation from the password) off the page's thread.
+    pub const ARGON2_WORKER_JS: &[u8] = include_bytes!("../static/argon2-worker.js");
+    /// Argon2id compiled to WebAssembly, built from `argon2-wasm/`.
+    pub const ARGON2_WASM: &[u8] = include_bytes!("../static/argon2.wasm");
+    /// Password strength estimator (zxcvbn 4.4.2 by Dropbox, MIT licence, see
+    /// zxcvbn.LICENSE.txt), loaded only when choosing a password.
+    pub const ZXCVBN_JS: &[u8] = include_bytes!("../static/zxcvbn.js");
+
+    /// The shared files every app serves at the root: (path, content type, body).
+    pub const SHARED: &[(&str, &str, &[u8])] = &[
+        ("auth.js", JS, AUTH_JS),
+        ("e2ee.js", JS, E2EE_JS),
+        ("argon2-worker.js", JS, ARGON2_WORKER_JS),
+        ("argon2.wasm", "application/wasm", ARGON2_WASM),
+        ("zxcvbn.js", JS, ZXCVBN_JS),
+    ];
+    const JS: &str = "text/javascript; charset=utf-8";
 }
 
 /// Checks that `value` looks like data encrypted by `e2ee.js`

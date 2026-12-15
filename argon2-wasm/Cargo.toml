@@ -1,0 +1,25 @@
+# Argon2id compiled to WebAssembly, for deriving keys from the password in the
+# browser (see common/static/argon2-worker.js). Built separately:
+#   cargo build --release --target wasm32-unknown-unknown
+# then copied to common/static/argon2.wasm (see README.md here).
+[package]
+name = "argon2-wasm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Not part of the server workspace (different target).
+[workspace]

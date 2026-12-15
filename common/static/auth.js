@@ -26,23 +26,79 @@ async function api(method, path, body) {
 // ---- Flows ----
 
 export async function login(username, password) {
-  const { salt } = await api("POST", "/prelogin", { username });
-  const { authKey, unlockKey } = await e2ee.passwordKeys(password, salt);
+  const { salt, kdf } = await api("POST", "/prelogin", { username });
+  const { authKey, unlockKey } = await e2ee.passwordKeys(password, salt, kdf);
   const me = await api("POST", "/login", { username, auth_key: authKey });
   const key = await e2ee.unwrapDataKey(unlockKey, me.wrapped_key);
   await e2ee.saveSession(me, key);
+  if (me.kdf !== e2ee.KDF) await upgradeKdf(me, password, authKey, unlockKey);
   return { me, key };
+}
+
+/// Accounts made before Argon2: same password and data key, keys derived the
+/// new way. If it fails (offline...), it's simply tried again next time.
+async function upgradeKdf(me, password, authKey, unlockKey) {
+  try {
+    const dataKey = await e2ee.unwrapDataKey(unlockKey, me.wrapped_key, true);
+    const salt = e2ee.newSalt();
+    const fresh = await e2ee.passwordKeys(password, salt, e2ee.KDF);
+    await api("POST", "/kdf-upgrade", {
+      auth_key: authKey,
+      salt,
+      kdf: e2ee.KDF,
+      new_auth_key: fresh.authKey,
+      wrapped_key: await e2ee.wrapDataKey(fresh.unlockKey, dataKey),
+    });
+  } catch (err) {
+    console.warn("Switching to Argon2 failed, will retry at the next login:", err.message);
+  }
+}
+
+// ---- Password strength ----
+
+let zxcvbnLoaded = null;
+function loadZxcvbn() {
+  zxcvbnLoaded ??= new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "/zxcvbn.js"; // big (800 KB): only loaded when choosing a password
+    script.onload = () => resolve(self.zxcvbn);
+    script.onerror = () => {
+      zxcvbnLoaded = null;
+      script.remove();
+      reject(new Error("Couldn't load the password checker. Check your connection and try again."));
+    };
+    document.head.append(script);
+  });
+  return zxcvbnLoaded;
+}
+
+/// The password protects the encrypted data even if the database is stolen,
+/// so it must resist offline guessing: at least 12 characters, and an
+/// estimated 10^10 guesses or more (zxcvbn score 4).
+export async function checkNewPassword(password, username) {
+  if (password.length < 12) {
+    throw new Error("Please use at least 12 characters: the password also protects your encrypted data.");
+  }
+  const zxcvbn = await loadZxcvbn();
+  const result = zxcvbn(password, [username, "johanbaskovec", "todo", "calendar", "notes"]);
+  if (result.score < 4) {
+    const advice = [result.feedback.warning, ...result.feedback.suggestions]
+      .filter(Boolean).map((s) => (/[.!?]$/.test(s) ? s : s + ".")).join(" ");
+    throw new Error(`This password is too easy to guess. ${advice || "Add more words or characters."} ` +
+      "A few random words make a strong password that's easy to remember.");
+  }
 }
 
 export async function register(username, password) {
   const salt = e2ee.newSalt();
-  const { authKey, unlockKey } = await e2ee.passwordKeys(password, salt);
+  const { authKey, unlockKey } = await e2ee.passwordKeys(password, salt, e2ee.KDF);
   const dataKey = await e2ee.newDataKey();
   const recovery = e2ee.newRecoveryKey();
   const rec = await e2ee.recoveryKeys(recovery.bytes);
   const me = await api("POST", "/register", {
     username,
     salt,
+    kdf: e2ee.KDF,
     auth_key: authKey,
     wrapped_key: await e2ee.wrapDataKey(unlockKey, dataKey),
     recovery_auth: rec.authKey,
@@ -55,7 +111,7 @@ export async function register(username, password) {
 
 /// Logged in (e.g. via another app) but this device doesn't have the key yet.
 export async function unlock(me, password) {
-  const { unlockKey } = await e2ee.passwordKeys(password, me.salt);
+  const { authKey, unlockKey } = await e2ee.passwordKeys(password, me.salt, me.kdf);
   let key;
   try {
     key = await e2ee.unwrapDataKey(unlockKey, me.wrapped_key);
@@ -63,6 +119,7 @@ export async function unlock(me, password) {
     throw new Error("Wrong password.");
   }
   await e2ee.saveSession(me, key);
+  if (me.kdf !== e2ee.KDF) await upgradeKdf(me, password, authKey, unlockKey);
   return { me, key };
 }
 
@@ -75,11 +132,12 @@ export async function recover(username, recoveryText, newPassword) {
   const { recovery_wrapped_key } = await api("POST", "/recover/start", { username, recovery_auth: rec.authKey });
   const dataKey = await e2ee.unwrapDataKey(rec.unlockKey, recovery_wrapped_key, true);
   const salt = e2ee.newSalt();
-  const { authKey, unlockKey } = await e2ee.passwordKeys(newPassword, salt);
+  const { authKey, unlockKey } = await e2ee.passwordKeys(newPassword, salt, e2ee.KDF);
   const me = await api("POST", "/recover/finish", {
     username,
     recovery_auth: rec.authKey,
     salt,
+    kdf: e2ee.KDF,
     auth_key: authKey,
     wrapped_key: await e2ee.wrapDataKey(unlockKey, dataKey),
   });
@@ -178,9 +236,7 @@ function screens(container, appName, { me = null, message = "" }) {
         busy(form, action === "login" ? "Logging in…" : "Creating…", async () => {
           if (!username || !password) throw new Error("Please enter a username and a password.");
           if (action === "login") return done(await login(username, password));
-          if (password.length < 10) {
-            throw new Error("Please use at least 10 characters: the password also protects your encrypted data.");
-          }
+          await checkNewPassword(password, username);
           const result = await register(username, password);
           show(recoveryKeyScreen(result));
         });
@@ -255,7 +311,7 @@ function screens(container, appName, { me = null, message = "" }) {
         const { username, recovery, password } = form.elements;
         busy(form, "Resetting…", async () => {
           if (!username.value.trim() || !recovery.value || !password.value) throw new Error("Please fill in all fields.");
-          if (password.value.length < 10) throw new Error("Please use at least 10 characters.");
+          await checkNewPassword(password.value, username.value.trim());
           done(await recover(username.value.trim(), recovery.value, password.value));
         });
       };

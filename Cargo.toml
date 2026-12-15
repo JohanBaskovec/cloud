@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["common", "todo", "calendar", "notes"]
+exclude = ["argon2-wasm"]
 
 [profile.release]
 strip = true

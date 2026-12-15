@@ -23,6 +23,8 @@ pub enum AppError {
     NotFound,
     #[error("too many requests, please try again later")]
     TooManyRequests,
+    #[error("too many failed attempts for this account, please try again in 15 minutes")]
+    AccountLocked,
     #[error(transparent)]
     Db(#[from] sqlx::Error),
     #[error("{0}")]
@@ -36,7 +38,7 @@ impl IntoResponse for AppError {
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
             AppError::Conflict(_) => StatusCode::CONFLICT,
             AppError::NotFound => StatusCode::NOT_FOUND,
-            AppError::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
+            AppError::TooManyRequests | AppError::AccountLocked => StatusCode::TOO_MANY_REQUESTS,
             AppError::Db(_) | AppError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let message = if status.is_server_error() {

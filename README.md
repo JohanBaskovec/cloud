@@ -28,10 +28,20 @@ WebCrypto only) and stored as opaque `"v1.<base64url>"` blobs. Event times
 (start, end, all-day, reminder time) stay readable, so the server can send
 reminders (and later, maybe, show free/busy).
 
-- **Password:** PBKDF2-SHA256 (600 000 iterations, per-user salt) in the
-  browser, then HKDF into two keys: a *login key*, sent to the server (which
-  stores an Argon2 hash of it, like a password), and an *unlock key*, which
-  never leaves the device. The password itself is never sent.
+- **Password:** Argon2id (64 MiB, 3 passes, per-user salt) in the browser,
+  then HKDF into two keys: a *login key*, sent to the server (which stores an
+  Argon2 hash of it, like a password), and an *unlock key*, which never leaves
+  the device. The password itself is never sent. Argon2id needs a lot of
+  memory, so guessing passwords from a stolen database is slow even on
+  graphics cards. It runs as WebAssembly in a worker (`common/static/argon2.wasm`,
+  built from `argon2-wasm/`, RustCrypto's `argon2` crate). Accounts made
+  before used PBKDF2-SHA256 (600 000 iterations); they switch at their next
+  login (`/api/kdf-upgrade`, same password and data key).
+- **New passwords** must have 12+ characters and resist about 10^10 guesses
+  according to zxcvbn (`common/static/zxcvbn.js`, loaded only on the
+  registration and reset screens).
+- **Guessing online:** nginx limits logins per IP (10/min); on top of that an
+  account refuses logins for 15 minutes after 10 failures (from any address).
 - **Data key:** a random AES-256-GCM key encrypts the data. The server stores
   it only wrapped (encrypted) by the unlock key, and by the recovery key, so
   any device with the password can open it. Each encrypted value is bound to
@@ -45,7 +55,12 @@ reminders (and later, maybe, show free/busy).
   non-extractable `CryptoKey`. Each app (subdomain) has its own storage, so a
   second app asks for the password once ("unlock"). Logging out forgets it.
 - **Shared UI:** `common/static/auth.js` (login, registration, unlock,
-  password reset), served by every app at `/auth.js` and `/e2ee.js`.
+  password reset), served by every app with the other shared files
+  (`common::assets::SHARED`).
+- **Browser protections:** every app sends a strict Content-Security-Policy
+  (`common::server::CSP`: only the site's own scripts, nothing inline, no
+  framing), `nosniff` and `no-referrer`. SQLite runs with `secure_delete`, so
+  deleted data is overwritten, not left in the database file.
 
 Limits: whoever controls the server could serve modified JavaScript that leaks
 the password; E2EE protects the stored data (database, backups, disk), not a
@@ -55,6 +70,7 @@ counts and sizes.
 ## Build
 
     cargo build --release        # all apps; binaries in target/release/
+    scripts/test-local.sh [firefox]   # browser tests against local copies
 
 ## Deploy (on this server)
 

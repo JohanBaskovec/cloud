@@ -7,6 +7,7 @@ use axum::{
     Router,
     extract::FromRef,
     http::{StatusCode, Uri},
+    middleware,
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -59,6 +60,7 @@ async fn main() -> Result<(), BoxError> {
     let app = Router::new()
         .nest("/api", api)
         .fallback(get(static_asset))
+        .layer(middleware::map_response(server::security_headers))
         .layer(TraceLayer::new_for_http())
         .with_state(AppState { db, accounts, push });
 
@@ -115,7 +117,8 @@ async fn static_asset(uri: Uri) -> Response {
         name => name,
     };
     let Some(asset) = ASSETS.iter().find(|a| a.name == name) else {
-        return StatusCode::NOT_FOUND.into_response();
+        // The other shared files (Argon2, password checker): not kept offline.
+        return server::shared_file(name).unwrap_or_else(|| StatusCode::NOT_FOUND.into_response());
     };
     if name == "sw.js" {
         let body = String::from_utf8_lossy(asset.body).replace("__VERSION__", &VERSION);

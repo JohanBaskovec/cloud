@@ -101,7 +101,7 @@ with sync_playwright() as p:
     page.fill("[name=username]", ALICE)
     page.fill("[name=password]", "short")
     button(page, "Create account").click()
-    expect(auth_error(page)).to_contain_text("at least 10 characters")
+    expect(auth_error(page)).to_contain_text("at least 12 characters")
     step("too-short password is refused")
 
     page.fill("[name=password]", PASSWORD)
@@ -254,7 +254,7 @@ with sync_playwright() as p:
     page2 = ctx2.new_page()
     watch(page2)
     page2.goto(BASE)
-    register(page2, BOB, "bobs password")
+    register(page2, BOB, "bob kayak meadow tundra")
     expect(page2.locator("#username")).to_have_text(BOB)
     expect(page2.locator("#todos li")).to_have_count(0)
     alice_id = rows[0]["id"]
@@ -263,7 +263,7 @@ with sync_playwright() as p:
     step("another user has their own, empty list and can't touch alice's todos")
 
     everything = "\n".join(sent + received)
-    for secret in [PASSWORD, NEW_PASSWORD, "bobs password", SECRET_TITLE, "Buy milk", "Write Rust backend"]:
+    for secret in [PASSWORD, NEW_PASSWORD, "bob kayak meadow tundra", SECRET_TITLE, "Buy milk", "Write Rust backend"]:
         assert secret not in everything, f"{secret!r} was sent to or by the server"
         assert json.dumps(secret)[1:-1] not in everything, f"{secret!r} was sent to or by the server"
     step(f"no password or todo text in any of {len(sent)} requests / {len(received)} API responses")

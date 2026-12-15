@@ -1,8 +1,13 @@
 // End-to-end encryption, shared by all apps. Uses only the browser's built-in
 // WebCrypto. Nothing secret ever leaves the device:
 //
-//   password ──PBKDF2(salt)──> master ──HKDF──> login key   (sent to the server)
-//                                       └─HKDF──> unlock key  (never sent)
+//   password ──Argon2id(salt)──> master ──HKDF──> login key   (sent to the server)
+//                                         └─HKDF──> unlock key  (never sent)
+//
+//   Argon2id needs a lot of memory (64 MiB), which makes guessing passwords
+//   slow even on graphics cards. It runs in argon2-worker.js (WebAssembly).
+//   Accounts made before used PBKDF2 ("pbkdf2-sha256-600000"); they switch at
+//   their next login (auth.js). The server tells which one an account uses.
 //
 //   data key: random AES-256 key that encrypts the user's data. The server
 //   stores it only locked ("wrapped") by the unlock key, and by the recovery
@@ -13,7 +18,10 @@
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
-const PBKDF2_ITERATIONS = 600_000; // OWASP recommendation for PBKDF2-SHA256
+
+/// Key derivation for new passwords: Argon2id, 64 MiB, 3 passes, 1 lane.
+export const KDF = "argon2id-65536-3-1";
+const KDF_LEGACY = "pbkdf2-sha256-600000";
 
 // ---- Encoding ----
 
@@ -52,12 +60,36 @@ async function hkdfAesKey(base, info) {
 
 export const newSalt = () => toB64url(random(16));
 
+/// Run Argon2id in a worker (keeps the page responsive) → 32 bytes.
+function argon2id(password, salt, m, t, p) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker("/argon2-worker.js");
+    const finish = (fn, value) => {
+      worker.terminate(); // also frees its 64 MiB
+      fn(value);
+    };
+    worker.onmessage = ({ data }) =>
+      data.error ? finish(reject, new Error(data.error)) : finish(resolve, data.result);
+    worker.onerror = () => finish(reject, new Error("Couldn't derive the keys. Check your connection and try again."));
+    worker.postMessage({ password, salt, m, t, p }, [password.buffer]);
+  });
+}
+
+async function masterKey(password, salt, kdf) {
+  const pw = enc.encode(password.normalize("NFC"));
+  if (kdf === KDF_LEGACY) {
+    const key = await crypto.subtle.importKey("raw", pw, "PBKDF2", false, ["deriveBits"]);
+    return crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 600_000 }, key, 256);
+  }
+  const params = /^argon2id-(\d+)-(\d+)-(\d+)$/.exec(kdf);
+  if (!params) throw new Error("This page is out of date. Please reload it.");
+  return argon2id(pw, salt, Number(params[1]), Number(params[2]), Number(params[3]));
+}
+
 /// Login key (base64url, for the server) and unlock key (CryptoKey, stays here).
-/// Deliberately slow (~0.5 s on a phone) to make password guessing expensive.
-export async function passwordKeys(password, salt) {
-  const pw = await crypto.subtle.importKey("raw", enc.encode(password.normalize("NFC")), "PBKDF2", false, ["deriveBits"]);
-  const master = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", hash: "SHA-256", salt: fromB64url(salt), iterations: PBKDF2_ITERATIONS }, pw, 256);
+/// Deliberately slow (about a second on a phone) to make password guessing expensive.
+export async function passwordKeys(password, salt, kdf) {
+  const master = await masterKey(password, fromB64url(salt), kdf);
   const base = await hkdf(master);
   return {
     authKey: toB64url(await hkdfBytes(base, "jb-apps login v1")),
