@@ -42,12 +42,7 @@ jobs:
           persist-credentials: false
       - run: sudo -H bash scripts/cloud-setup.sh
       - run: sudo -H bash -c '. ~/.cargo/env && cargo build -p todo'
-      # Downloads the libraries: Maven's servers sometimes refuse GitHub's machines.
-      - working-directory: android
-        run: >
-          sudo env -i $CLEAN
-          ../scripts/ci-run.sh bash -c 'for i in 1 2 3; do
-          ./gradlew -q :app:compileDebugUnitTestKotlin && exit; sleep 60; done; exit 1'
+      - run: sudo install -D android/ci-mirror.init.gradle.kts /root/.gradle/init.d/ci-mirror.init.gradle.kts
       - run: >
           sudo env -i $CLEAN
           scripts/ci-run.sh /root/e2e-venv/bin/python -I android/e2e/test_android.py
