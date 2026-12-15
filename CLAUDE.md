@@ -7,6 +7,13 @@ encryption, deploy), and `android/README.md` for the Android app.
 This repository is public: never commit keys, passwords, server addresses or
 personal data, and don't put them in code comments, tests or commit messages.
 
+## Branches
+
+Work on a branch, merge it into `dev`: GitHub tests it and the dev sites
+(https://todo-dev.johanbaskovec.fr etc.) update by themselves, see
+`deploy/dev/README.md`. `main` is what's live: merge `dev` into it only when
+the user says so; deploying it is a separate, manual step on the server.
+
 ## Where to do what
 
 - **Cloud sessions** (claude.ai/code): code, tests, debug builds. The

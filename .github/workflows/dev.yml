@@ -1,0 +1,75 @@
+# Every push or merge to the dev branch: build, test, and publish the programs
+# for the dev sites. The server installs them within a few minutes (see
+# deploy/dev/README.md). If anything fails, the dev sites stay as they are.
+name: Dev build
+
+on:
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+concurrency: # only the newest commit matters
+  group: dev-build
+  cancel-in-progress: true
+
+jobs:
+  web-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # As root: the tests use the same paths as the server.
+      - run: sudo -H bash scripts/cloud-setup.sh
+      - run: sudo -H scripts/test-local.sh
+      - run: sudo -H scripts/test-local.sh firefox
+
+  android-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo -H bash scripts/cloud-setup.sh
+      - run: sudo -H bash -c '. ~/.cargo/env && cargo build -p todo'
+      - run: sudo -H ANDROID_HOME=/opt/android-sdk /root/e2e-venv/bin/python -I android/e2e/test_android.py
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --release --locked -p todo -p calendar -p notes
+      - run: tar -czf build.tar.gz -C target/release todo calendar notes
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build
+          path: build.tar.gz
+          retention-days: 1
+
+  publish:
+    needs: [web-tests, android-tests, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # the release only; the server fetches it, GitHub has no access to the server
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view dev-build >/dev/null 2>&1 ||
+            gh release create dev-build --prerelease --target "$GITHUB_SHA" --title "Latest dev build" --notes "Built from the dev branch, for the dev sites. Replaced by every build."
+          echo "$GITHUB_SHA $(sha256sum build.tar.gz | cut -d' ' -f1)" >version.txt
+          gh release upload dev-build build.tar.gz --clobber
+          gh release upload dev-build version.txt --clobber # last: the server looks at this one

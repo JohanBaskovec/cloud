@@ -12,12 +12,13 @@ const APPS = [
   { id: "notes", name: "Notes" },
 ];
 
-/// Address of an app. Live: its subdomain. Local tests (localhost:<port>)
-/// have no subdomains, so the links stay on the current page.
+/// Address of an app. Live: its subdomain (todo.…); from a dev copy
+/// (todo-dev.…) to the other dev copies. Local tests (localhost:<port>) have no
+/// subdomains, so the links stay on the current page.
 function urlOf(id) {
   const { protocol, hostname } = location;
-  const root = hostname.match(/(?:^|\.)(johanbaskovec\.fr)$/)?.[1];
-  return root ? `${protocol}//${id}.${root}/` : "#";
+  const [, dev, root] = hostname.match(/^[a-z]+(-dev)?\.(johanbaskovec\.fr)$/) ?? [];
+  return root ? `${protocol}//${id}${dev ?? ""}.${root}/` : "#";
 }
 
 /// A <nav> with a link to each app; `current` is marked as the current page.

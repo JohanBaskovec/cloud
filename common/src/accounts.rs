@@ -41,7 +41,7 @@ use crate::{
     server::{BoxError, env_or, open_sqlite, run_migrations},
 };
 
-pub const SESSION_COOKIE: &str = "session";
+const DEFAULT_COOKIE_NAME: &str = "session";
 /// A session ends after this many days without being used.
 const SESSION_DAYS: i64 = 30;
 const SESSION_SECONDS: i64 = SESSION_DAYS * 24 * 3600;
@@ -77,6 +77,8 @@ struct Inner {
     db: SqlitePool,
     /// `Secure` cookie flag (HTTPS only). Off only for local plain-HTTP testing.
     cookie_secure: bool,
+    /// Other copies of the apps on the same parent domain (dev) need their own.
+    cookie_name: String,
     /// e.g. `johanbaskovec.fr`: the cookie is then sent to every subdomain.
     /// `None` keeps it on the exact host (local testing).
     cookie_domain: Option<String>,
@@ -88,11 +90,12 @@ struct Inner {
 }
 
 impl Accounts {
-    /// Configured by `ACCOUNTS_DATABASE_URL`, `COOKIE_SECURE` and `COOKIE_DOMAIN`.
+    /// Configured by `ACCOUNTS_DATABASE_URL`, `COOKIE_SECURE`, `COOKIE_NAME` and `COOKIE_DOMAIN`.
     pub async fn from_env() -> Result<Self, BoxError> {
         let db = open_sqlite(&env_or("ACCOUNTS_DATABASE_URL", "sqlite://accounts.db")).await?;
         run_migrations(&MIGRATOR, &db).await?;
         let cookie_secure = env_or("COOKIE_SECURE", "true") != "false";
+        let cookie_name = env_or("COOKIE_NAME", DEFAULT_COOKIE_NAME);
         let cookie_domain = std::env::var("COOKIE_DOMAIN").ok().filter(|d| !d.is_empty());
         tracing::info!(
             "accounts: secure cookies {cookie_secure}, cookie domain {}",
@@ -114,6 +117,7 @@ impl Accounts {
         Ok(Accounts(Arc::new(Inner {
             db,
             cookie_secure,
+            cookie_name,
             cookie_domain,
             dummy_hash: hash_secret("dummy-key".into()).await?,
             fake_salt_secret: hex::decode(secret_hex)?,
@@ -121,7 +125,7 @@ impl Accounts {
     }
 
     fn session_cookie(&self, value: String) -> Cookie<'static> {
-        let mut cookie = Cookie::build((SESSION_COOKIE, value))
+        let mut cookie = Cookie::build((self.0.cookie_name.clone(), value))
             .path("/")
             .http_only(true) // not readable from JavaScript
             .secure(self.0.cookie_secure) // HTTPS only
@@ -194,7 +198,7 @@ where
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, AppError> {
         let accounts = Accounts::from_ref(state);
         let jar = CookieJar::from_headers(&parts.headers);
-        let token = jar.get(SESSION_COOKIE).ok_or(AppError::Unauthorized)?;
+        let token = jar.get(&accounts.0.cookie_name).ok_or(AppError::Unauthorized)?;
         let token_hash = hash_token(token.value());
         let row: Option<(i64, String, i64)> = sqlx::query_as(
             "SELECT u.id, u.username, s.expires_at - unixepoch() FROM sessions s JOIN users u ON u.id = s.user_id
@@ -375,7 +379,7 @@ async fn login_succeeded(accounts: &Accounts, user_id: i64) -> Result<(), AppErr
 }
 
 async fn logout(State(accounts): State<Accounts>, jar: CookieJar) -> Result<CookieJar, AppError> {
-    if let Some(token) = jar.get(SESSION_COOKIE) {
+    if let Some(token) = jar.get(&accounts.0.cookie_name) {
         sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
             .bind(hash_token(token.value()))
             .execute(&accounts.0.db)
@@ -399,7 +403,7 @@ async fn me(
             .bind(user.id)
             .fetch_one(&accounts.0.db)
             .await?;
-    let token = jar.get(SESSION_COOKIE).ok_or(AppError::Unauthorized)?.value().to_string();
+    let token = jar.get(&accounts.0.cookie_name).ok_or(AppError::Unauthorized)?.value().to_string();
     let jar = jar.add(accounts.lasting_session_cookie(token));
     Ok((jar, Json(Me { id: user.id, username: user.username, salt, kdf, wrapped_key })))
 }

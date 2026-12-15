@@ -81,6 +81,9 @@ counts and sizes.
 
 ## Deploy (on this server)
 
+The `dev` branch is deployed by itself to the dev sites, see
+[deploy/dev/README.md](deploy/dev/README.md). The live apps are deployed by hand:
+
 Each app runs as a systemd service under the `webapps` user, behind nginx and
 Cloudflare. To deploy a new version of an app:
 
@@ -99,6 +102,7 @@ databases are kept 14 days in `/var/backups/apps/` (see `deploy/backup/README.md
 | `DATABASE_URL`          | all      | The app's own SQLite database                   |
 | `ACCOUNTS_DATABASE_URL` | all      | Shared accounts database                        |
 | `COOKIE_DOMAIN`         | all      | Parent domain; unset = this host only           |
+| `COOKIE_NAME`           | all      | Session cookie (default `session`); the dev copies use another one |
 | `COOKIE_SECURE`         | all      | `false` only for plain-HTTP local testing       |
 | `BIND`                  | all      | Listen address (keep on 127.0.0.1)              |
 | `VAPID_SUBJECT`         | todo, calendar | Contact URL sent to push services         |
