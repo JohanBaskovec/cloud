@@ -11,6 +11,8 @@ Environment=COOKIE_DOMAIN=johanbaskovec.fr
 Environment=BIND=127.0.0.1:3000
 Environment=RUST_LOG=todo=info,common=info,tower_http=info
 Environment=NO_COLOR=1
+# Contact URL sent to push services with reminder notifications (VAPID).
+Environment=VAPID_SUBJECT=https://todo.johanbaskovec.fr
 StateDirectory=todo accounts
 Restart=on-failure
 RestartSec=2

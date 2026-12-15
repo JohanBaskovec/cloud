@@ -2669,7 +2669,10 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "common",
+ "hex",
  "serde",
+ "serde_json",
+ "sha2",
  "sqlx",
  "tokio",
  "tower-http 0.7.1",

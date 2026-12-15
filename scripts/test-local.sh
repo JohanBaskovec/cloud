@@ -27,12 +27,17 @@ status=0
 for test in "todo/e2e/test_frontend.py http://localhost:3900" \
             "common/e2e/test_accounts.py http://localhost:3900" \
             "calendar/e2e/test_calendar.py http://localhost:3901" \
+            "calendar/e2e/test_recurring.py http://localhost:3901" \
             "notes/e2e/test_notes.py http://localhost:3902"; do
     echo "== $test"
     $py $test || status=1
 done
 echo "== calendar/e2e/test_reminders.py (own server, fake push service)"
 $py calendar/e2e/test_reminders.py target/debug/calendar || status=1
+echo "== todo/e2e/test_reminders.py (own server, fake push service)"
+$py todo/e2e/test_reminders.py target/debug/todo || status=1
+echo "== todo/e2e/test_migration.py (own server, old-format database)"
+$py todo/e2e/test_migration.py target/debug/todo || status=1
 if [ "$BROWSER" = chromium ]; then # Firefox can't fake push subscriptions headless
     echo "== calendar/e2e/test_sw_push.py http://localhost:3901"
     $py calendar/e2e/test_sw_push.py http://localhost:3901 || status=1

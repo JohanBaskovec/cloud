@@ -4,10 +4,10 @@ A Cargo workspace with small Rust web apps that share one user account system.
 
 | Crate       | What                                                        | Port | URL                              |
 |-------------|-------------------------------------------------------------|------|----------------------------------|
-| `common/`   | Shared library: accounts and sessions, end-to-end encryption (browser side), API errors, server helpers | | |
-| `todo/`     | Todo list                                                   | 3000 | https://todo.johanbaskovec.fr     |
-| `calendar/` | Offline-first calendar (installable app), push reminders    | 3001 | https://calendar.johanbaskovec.fr |
-| `notes/`    | Markdown notes with live preview                            | 3002 | https://notes.johanbaskovec.fr    |
+| `common/`   | Shared library: accounts and sessions, end-to-end encryption (browser side), Web Push, links between the apps, API errors, server helpers | | |
+| `todo/`     | Offline-first todo lists (installable app), due dates, push reminders, drag to reorder | 3000 | https://todo.johanbaskovec.fr     |
+| `calendar/` | Offline-first calendar (installable app), repeating events, push reminders | 3001 | https://calendar.johanbaskovec.fr |
+| `notes/`    | Offline-first Markdown notes (installable app), live preview, pins, #tags | 3002 | https://notes.johanbaskovec.fr    |
 
 The personal website on https://johanbaskovec.fr (port 3003) is a separate
 project: https://github.com/JohanBaskovec/personal_website_terminal. Its nginx
@@ -95,8 +95,8 @@ databases are kept 14 days in `/var/backups/apps/` (see `deploy/backup/README.md
 | `COOKIE_DOMAIN`         | all      | Parent domain; unset = this host only           |
 | `COOKIE_SECURE`         | all      | `false` only for plain-HTTP local testing       |
 | `BIND`                  | all      | Listen address (keep on 127.0.0.1)              |
-| `VAPID_SUBJECT`         | calendar | Contact URL sent to push services               |
-| `PUSH_ALLOW_ANY_ENDPOINT` | calendar | Tests only                                    |
+| `VAPID_SUBJECT`         | todo, calendar | Contact URL sent to push services         |
+| `PUSH_ALLOW_ANY_ENDPOINT` | todo, calendar | Tests only                              |
 
 ## Tests
 
@@ -105,6 +105,9 @@ Against production they create random `e2e-*` users; delete them afterwards.
 
     [BROWSER=firefox] /root/e2e-venv/bin/python todo/e2e/test_frontend.py https://todo.johanbaskovec.fr
     [BROWSER=firefox] /root/e2e-venv/bin/python calendar/e2e/test_calendar.py https://calendar.johanbaskovec.fr
+    [BROWSER=firefox] /root/e2e-venv/bin/python calendar/e2e/test_recurring.py https://calendar.johanbaskovec.fr
     /root/e2e-venv/bin/python calendar/e2e/test_sw_push.py https://calendar.johanbaskovec.fr   # Chromium only
     [BROWSER=firefox] /root/e2e-venv/bin/python notes/e2e/test_notes.py https://notes.johanbaskovec.fr
     /root/e2e-venv/bin/python calendar/e2e/test_reminders.py target/debug/calendar   # local, fake push service
+    /root/e2e-venv/bin/python todo/e2e/test_reminders.py target/debug/todo           # local, fake push service
+    [BROWSER=firefox] /root/e2e-venv/bin/python todo/e2e/test_migration.py target/debug/todo   # local, old-format database

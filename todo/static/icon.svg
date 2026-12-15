@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Full-bleed background so the same image works as a maskable icon. -->
+  <rect width="512" height="512" fill="#2563eb"/>
+  <rect x="128" y="120" width="256" height="272" rx="26" fill="#fff"/>
+  <!-- Three rows: two ticked, one still to do. -->
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <rect x="160" y="156" width="44" height="44" rx="10" fill="#2563eb"/>
+    <path d="M171 178l10 10 16-20" fill="none" stroke="#fff" stroke-width="9"/>
+    <path d="M232 178h120" stroke="#bfdbfe" stroke-width="18"/>
+    <rect x="160" y="234" width="44" height="44" rx="10" fill="#2563eb"/>
+    <path d="M171 256l10 10 16-20" fill="none" stroke="#fff" stroke-width="9"/>
+    <path d="M232 256h120" stroke="#bfdbfe" stroke-width="18"/>
+    <rect x="164" y="316" width="36" height="36" rx="8" fill="none" stroke="#f97316" stroke-width="8"/>
+    <path d="M232 334h120" stroke="#2563eb" stroke-width="18"/>
+  </g>
+</svg>
