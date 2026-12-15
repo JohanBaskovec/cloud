@@ -1,10 +1,13 @@
-// Notes: Markdown with live preview, end-to-end encrypted. Each note is
-// stored on the server as an encrypted blob holding {body}; titles, search
-// and rendering all happen here, on the device.
+// Notes: Markdown with live preview, end-to-end encrypted, offline-first.
+// The notes live on this device (store.js: IndexedDB, synced with the
+// server); the server only stores each note as an encrypted blob of
+// {body, pinned, tags}. Titles, search, tags and rendering all happen here.
 
 import * as auth from "/auth.js";
-import { encryptJson, decryptJson } from "/e2ee.js";
+import * as store from "/store.js";
+import { appLinks } from "/apps.js";
 import { renderMarkdown, toggleTask, wrap, toggleLinePrefix, continueList, summary } from "/editor.js";
+import { isEmpty, normalizeTag, hasTag, uniqueTags, allTags, matches, byPinnedThenRecent } from "/model.js";
 
 const $ = (sel) => document.querySelector(sel);
 const editor = $("#editor");
@@ -15,194 +18,111 @@ window.addEventListener("error", (e) => showError(`Script error: ${e.message}`))
 window.addEventListener("unhandledrejection", (e) => showError(`Error: ${e.reason?.message ?? e.reason}`));
 
 function showError(message = "") {
-  $("#error").textContent = message;
-  clearTimeout(showError.timer);
-  if (message) showError.timer = setTimeout(() => ($("#error").textContent = ""), 8000);
+  flash($("#error"), message);
+}
+function toast(message) {
+  flash($("#toast"), message);
+}
+function flash(el, message) {
+  el.textContent = message;
+  clearTimeout(el.timer);
+  if (message) el.timer = setTimeout(() => (el.textContent = ""), 8000);
 }
 
-let session = null;      // { me, key }
-const notes = new Map(); // id → note (decrypted), see open()
-let current = null;      // the note being shown
+const notes = new Map();  // id → note: this device's copy (see store.js), plus new notes not yet stored
+let currentId = null;     // the note being shown
+let activeTag = null;     // list filtered by this tag
 
-// ---- Server ----
+const current = () => (currentId ? notes.get(currentId) : null);
 
-/// fetch wrapper: resolves with {ok, status, data}; throws only when offline.
-async function request(method, path, body, { keepalive = false } = {}) {
-  let res;
-  try {
-    res = await fetch("/api" + path, {
-      method,
-      keepalive,
-      headers: body ? { "Content-Type": "application/json" } : {},
-      body: body ? JSON.stringify(body) : undefined,
-    });
-  } catch {
-    throw Object.assign(new Error("You're offline."), { offline: true });
-  }
-  if (res.status === 401) {
-    start(); // session expired: log in again
-    throw new Error("Please log in.");
-  }
-  const data = res.status === 204 ? null : await res.json().catch(() => null);
-  return { ok: res.ok, status: res.status, data };
-}
-
-async function api(method, path, body) {
-  const res = await request(method, path, body);
-  if (!res.ok) throw new Error(res.data?.error ?? `Request failed (${res.status})`);
-  return res.data;
-}
-
-// ---- Encryption: the body is bound to the note's id ----
-
-const context = (id) => `note:${id}`;
-
-async function open(row) {
-  const note = {
-    id: row.id, version: row.version, created_at: row.created_at, updated_at: row.updated_at,
-    saved: true, dirty: false,
-  };
-  try {
-    note.body = (await decryptJson(session.key, row.data, context(row.id))).body;
-  } catch {
-    Object.assign(note, { body: "", unreadable: true });
-  }
-  return note;
-}
-
-function newNote(body = "") {
+function newNote() {
   const now = new Date().toISOString();
-  const note = { id: crypto.randomUUID(), body, version: 0, created_at: now, updated_at: now, saved: false, dirty: !!body };
+  const note = { id: crypto.randomUUID(), body: "", pinned: false, tags: [], version: 0, generation: 0, created_at: now, updated_at: now };
   notes.set(note.id, note);
   return note;
 }
 
-/// Fetch the list and merge it with what's here (edits from other devices).
-async function loadNotes() {
-  const rows = await api("GET", "/notes");
-  const seen = new Set();
-  for (const row of rows) {
-    seen.add(row.id);
-    const local = notes.get(row.id);
-    if (local && (local.version === row.version || local.dirty)) continue; // up to date, or being edited
-    const fresh = await open(row);
-    if (local) Object.assign(local, fresh);
-    else notes.set(row.id, fresh);
-    if (local && local === current) showNote(current, { keepCursor: true });
+// ---- Editing: every change goes straight to this device's database ----
+
+/// Apply `patch` (body, pinned or tags) to `note` and store it; store.js
+/// sends it to the server shortly after.
+function edit(note, patch) {
+  if (note.unreadable) return;
+  Object.assign(note, patch, { updated_at: new Date().toISOString() });
+  store.saveNote(note, patch);
+  if (note.id === currentId) showSaveStatus(note);
+  renderListSoon();
+}
+
+// The database tells what changed: edits saved here, other devices' changes,
+// conflicts, merges.
+store.bus.addEventListener("change", (e) => {
+  const { put, removed } = e.detail;
+  for (const record of put) {
+    const shown = notes.get(record.id);
+    const replaced = !shown || shown.generation !== record.generation;
+    // While typing, the editor is ahead of the database: keep what's typed.
+    if (record.id === currentId && !replaced) record.body = editor.value;
+    notes.set(record.id, record);
+    if (record.id === currentId) showNote(record, { keepCursor: true, refill: replaced });
   }
-  // Deleted on another device.
-  for (const [id, note] of notes) if (note.saved && !seen.has(id) && !note.dirty) notes.delete(id);
-  if (current && !notes.has(current.id)) location.hash = "";
-  renderList();
-}
-
-// ---- Saving: automatically, shortly after typing stops ----
-
-let saveTimer;
-function scheduleSave() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => save(current), 800);
-}
-
-function save(note, opts = {}) {
-  if (!note?.dirty || note.unreadable || note.conflict) return Promise.resolve();
-  if (note.saving) {
-    note.again = true; // typed during the save: save once more afterwards
-    return note.saving;
+  for (const id of removed) {
+    notes.delete(id);
+    if (id === currentId) location.hash = "";
   }
-  note.saving = (async () => {
-    do {
-      note.again = false;
-      const body = note.body;
-      if (!note.saved && !body.trim()) {
-        note.dirty = false; // an empty new note isn't worth storing
-        break;
-      }
-      setStatus(note, "Saving…");
-      const data = await encryptJson(session.key, { body }, context(note.id));
-      let res;
-      try {
-        res = note.saved
-          ? await request("PUT", `/notes/${note.id}`, { data, version: note.version }, opts)
-          : await request("POST", "/notes", { id: note.id, data }, opts);
-      } catch (err) {
-        setStatus(note, err.offline ? "Offline, not saved yet" : "Not saved", "error");
-        return;
-      }
-      if (res.status === 409 && res.data?.note) return showConflict(note, res.data.note);
-      if (res.status === 404 && note.saved) {
-        note.saved = false; // deleted on another device: create it again
-        note.again = true;
-        continue;
-      }
-      if (!res.ok) {
-        setStatus(note, "Not saved", "error");
-        showError(res.data?.error ?? `Save failed (${res.status})`);
-        return;
-      }
-      Object.assign(note, {
-        saved: true, version: res.data.version, created_at: res.data.created_at, updated_at: res.data.updated_at,
-      });
-      if (note.body === body) note.dirty = false;
-      else note.again = true;
-    } while (note.again);
-    setStatus(note, note.saved ? "Saved" : "");
-    renderListSoon();
-  })().finally(() => (note.saving = null));
-  return note.saving;
+  renderListSoon();
+});
+
+store.bus.addEventListener("status", () => {
+  showSyncStatus();
+  if (current()) showSaveStatus(current());
+});
+store.bus.addEventListener("notice", (e) => toast(e.detail));
+
+function showSyncStatus() {
+  const { state, pending } = store.status;
+  const text = {
+    offline: pending ? `Offline · ${pending} to sync` : "Offline",
+    syncing: pending ? "Syncing…" : "",
+    pending: `${pending} to sync`,
+    error: "Sync error",
+    auth: "Logged out",
+  }[state] ?? "";
+  const el = $("#sync-status");
+  el.textContent = text;
+  el.className = state;
+  el.title = state === "error" ? store.status.error : "";
 }
 
-function setStatus(note, text, kind = "") {
-  if (note !== current) return;
+/// "Saved" only once the server has it; otherwise it's on this device.
+function showSaveStatus(note) {
+  let text = "";
+  let kind = "";
+  if (note.unreadable) text = "Can't decrypt this note";
+  else if (note.conflict) [text, kind] = ["Not saved", "error"];
+  else if (store.isPending(note.id)) {
+    text = {
+      offline: "Offline: saved on this device",
+      error: "Saved on this device only",
+      auth: "Saved on this device only",
+    }[store.status.state] ?? "Saving…";
+    if (store.status.state === "error") kind = "error";
+  } else if (note.version > 0) text = "Saved";
   const el = $("#save-status");
   el.textContent = text;
   el.className = kind;
 }
 
-// Retry unsaved changes when the connection comes back, and every 15 s.
-const saveAll = () => Promise.all([...notes.values()].map((n) => save(n)));
-window.addEventListener("online", saveAll);
-setInterval(saveAll, 15_000);
-
-// Leaving the app (switching apps on a phone, closing the tab): save now.
-document.addEventListener("visibilitychange", () => {
-  if (!session) return;
-  if (document.visibilityState === "hidden") {
-    clearTimeout(saveTimer);
-    for (const n of notes.values()) save(n, { keepalive: true });
-  } else {
-    loadNotes().catch(() => {}); // pick up edits made on other devices
-  }
-});
-window.addEventListener("beforeunload", (e) => {
-  if ([...notes.values()].some((n) => n.dirty && (n.saved || n.body.trim()))) e.preventDefault();
-});
-
 // ---- Edited on two devices at once ----
 
-async function showConflict(note, row) {
-  note.conflict = row;
-  setStatus(note, "Not saved", "error");
-  if (note === current) $("#conflict").hidden = false;
-}
-
 $("#conflict-both").onclick = async () => {
-  const note = current;
-  const mine = note.body;
-  Object.assign(note, await open(note.conflict), { conflict: null });
-  const copy = newNote(mine);
-  showNote(note);
-  await save(copy);
-  renderList();
-  showError("");
-  setStatus(note, "Your version was saved as a separate note");
+  const result = await store.resolveConflict(currentId, true);
+  if (result) toast("Your version was saved as a separate note.");
 };
 
 $("#conflict-theirs").onclick = async () => {
   if (!confirm("Discard your changes to this note and show the other version?")) return;
-  Object.assign(current, await open(current.conflict), { conflict: null });
-  showNote(current);
-  renderList();
+  await store.resolveConflict(currentId, false);
 };
 
 // ---- The list ----
@@ -214,34 +134,71 @@ function shortDate(iso) {
   return d.toDateString() === new Date().toDateString() ? timeFormat.format(d) : dateFormat.format(d);
 }
 
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? "" : v);
+  }
+  el.append(...children.flat().filter((c) => c != null && c !== false));
+  return el;
+}
+
+/// An icon with a text for screen readers.
+const badge = (icon, label, className) =>
+  h("span", { class: className }, h("span", { "aria-hidden": "true" }, icon), h("span", { class: "visually-hidden" }, label));
+
+function visibleNotes() {
+  const query = $("#search").value.trim();
+  return [...notes.values()]
+    .filter((n) => !(n.version === 0 && isEmpty(n)) || n.id === currentId) // empty new notes aren't kept
+    .filter((n) => !activeTag || hasTag(n.tags, activeTag))
+    .filter((n) => !query || matches(n, query))
+    .sort(byPinnedThenRecent);
+}
+
 function renderList() {
-  const query = $("#search").value.trim().toLowerCase();
-  const shown = [...notes.values()]
-    .filter((n) => n.saved || n === current)
-    .filter((n) => !query || n.body.toLowerCase().includes(query))
-    .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-
-  $("#note-list").replaceChildren(...shown.map((note) => {
-    const { title, snippet } = note.unreadable
-      ? { title: "Can't decrypt this note", snippet: "" }
-      : summary(note.body);
-    const a = document.createElement("a");
-    a.href = `#/${note.id}`;
-    if (note === current) a.setAttribute("aria-current", "true");
-    if (note.unreadable) a.classList.add("unreadable");
-    const strong = document.createElement("strong");
-    strong.textContent = title || "New note";
-    const small = document.createElement("small");
-    small.textContent = shortDate(note.updated_at) + (snippet ? "  " + snippet : "");
-    a.append(strong, small);
-    const li = document.createElement("li");
-    li.append(a);
-    return li;
-  }));
-
+  const tags = allTags([...notes.values()]);
+  if (activeTag && !hasTag(tags, activeTag)) activeTag = null; // its last note lost it
+  const shown = visibleNotes();
+  $("#note-list").replaceChildren(...shown.map(listItem));
   const empty = $("#list-empty");
   empty.hidden = shown.length > 0;
-  empty.textContent = query ? "No matching notes." : "No notes yet.";
+  empty.textContent = $("#search").value.trim() || activeTag ? "No matching notes." : "No notes yet.";
+  renderTagFilter(tags);
+}
+
+function listItem(note) {
+  const { title, snippet } = note.unreadable ? { title: "Can't decrypt this note", snippet: "" } : summary(note.body);
+  const link = h("a", { href: `#/${note.id}`, class: note.unreadable ? "unreadable" : null, "aria-current": note.id === currentId ? "true" : null },
+    h("span", { class: "title" },
+      note.conflict && badge("⚠", "Conflict: ", "conflict-mark"),
+      note.pinned && badge("📌", "Pinned: ", "pin-mark"),
+      h("strong", {}, title || "New note")),
+    h("small", {}, shortDate(note.updated_at) + (snippet ? "  " + snippet : "")));
+  const tags = note.tags.length > 0 && h("div", { class: "tags" }, note.tags.map(tagButton));
+  return h("li", { class: note.pinned ? "pinned" : null }, link, tags);
+}
+
+/// Tapping a tag (in the list or the filter row) shows only the notes with it.
+function tagButton(tag) {
+  const active = activeTag !== null && hasTag([activeTag], tag);
+  return h("button", {
+    class: "tag", "aria-pressed": String(active), title: active ? "Show all notes" : `Show only notes tagged #${tag}`,
+    onclick: () => filterByTag(active ? null : tag),
+  }, `#${tag}`);
+}
+
+function filterByTag(tag) {
+  activeTag = tag;
+  renderList();
+}
+
+function renderTagFilter(tags) {
+  const row = $("#tag-filter");
+  row.hidden = tags.length === 0;
+  row.replaceChildren(...tags.map(tagButton));
+  $("#all-tags").replaceChildren(...tags.map((t) => h("option", { value: t })));
 }
 
 let listTimer;
@@ -259,41 +216,49 @@ window.addEventListener("hashchange", route);
 
 function route() {
   const id = location.hash.match(/^#\/(.+)$/)?.[1];
-  const next = id ? notes.get(id) : null;
-  if (next && next === current) return; // already shown
-  if (current && current !== next) {
-    const previous = current;
-    save(previous); // in the background
-    if (!previous.saved && !previous.body.trim()) notes.delete(previous.id);
-  }
-  current = next ?? null;
-  document.body.classList.toggle("show-note", !!current);
-  $("#no-note").hidden = !!current;
-  $("#note").hidden = !current;
-  if (current) showNote(current);
+  const next = id && notes.has(id) ? id : null;
+  if (next && next === currentId) return; // already shown
+  if (currentId && currentId !== next) leave(current());
+  currentId = next;
+  document.body.classList.toggle("show-note", !!next);
+  $("#no-note").hidden = !!next;
+  $("#note").hidden = !next;
+  if (next) showNote(current(), { refill: true });
   else if (id) location.hash = ""; // unknown note
   renderList();
 }
 
-function showNote(note, { keepCursor = false } = {}) {
-  const { selectionStart, selectionEnd } = editor;
-  editor.value = note.body;
-  if (keepCursor) editor.setSelectionRange(selectionStart, selectionEnd);
+/// A new note left empty isn't kept.
+function leave(note) {
+  if (note && note.version === 0 && isEmpty(note)) {
+    notes.delete(note.id);
+    store.deleteNote(note.id);
+  }
+}
+
+/// Show `note`; `refill` replaces the editor's text (another note, or this
+/// one changed elsewhere), otherwise only the rest is updated.
+function showNote(note, { keepCursor = false, refill = true } = {}) {
+  if (refill) {
+    const { selectionStart, selectionEnd } = editor;
+    editor.value = note.body;
+    if (keepCursor) editor.setSelectionRange(selectionStart, selectionEnd);
+    renderPreview();
+  }
   editor.readOnly = !!note.unreadable;
   $("#conflict").hidden = !note.conflict;
-  setStatus(note, note.unreadable ? "Can't decrypt this note" : note.dirty ? "Not saved yet" : "");
-  renderPreview();
+  const pin = $("#pin-note");
+  pin.setAttribute("aria-pressed", String(note.pinned));
+  pin.disabled = $("#tag-input").disabled = !!note.unreadable;
+  renderNoteTags(note);
+  showSaveStatus(note);
 }
 
 editor.addEventListener("input", () => {
-  if (!current || current.unreadable) return;
-  current.body = editor.value;
-  current.dirty = true;
-  current.updated_at = new Date().toISOString();
-  setStatus(current, "");
+  const note = current();
+  if (!note || note.unreadable) return;
+  edit(note, { body: editor.value });
   schedulePreview();
-  scheduleSave();
-  renderListSoon();
 });
 
 let previewFrame;
@@ -303,20 +268,22 @@ function schedulePreview() {
 }
 
 function renderPreview() {
-  if (!current || mode() === "edit") return;
-  preview.innerHTML = current.unreadable
+  const note = current();
+  if (!note || mode() === "edit") return;
+  preview.innerHTML = note.unreadable
     ? "<p><em>This note can't be decrypted.</em></p>"
-    : renderMarkdown(current.body);
+    : renderMarkdown(note.body);
   // Checklist boxes can be ticked right in the preview.
-  for (const box of preview.querySelectorAll("li > input[type=checkbox]")) box.disabled = !!current.unreadable;
+  for (const box of preview.querySelectorAll("li > input[type=checkbox]")) box.disabled = !!note.unreadable;
 }
 
 preview.addEventListener("click", (e) => {
   const box = e.target.closest("input[type=checkbox]");
-  if (!box || !current) return;
+  const note = current();
+  if (!box || !note) return;
   const index = [...preview.querySelectorAll("li > input[type=checkbox]")].indexOf(box);
-  const text = toggleTask(current.body, index);
-  if (text === current.body) return;
+  const text = toggleTask(note.body, index);
+  if (text === note.body) return;
   editor.value = text;
   editor.dispatchEvent(new Event("input"));
 });
@@ -326,6 +293,53 @@ editor.addEventListener("scroll", () => {
   if (mode() !== "split") return;
   const ratio = editor.scrollTop / Math.max(1, editor.scrollHeight - editor.clientHeight);
   preview.scrollTop = ratio * (preview.scrollHeight - preview.clientHeight);
+});
+
+// ---- Pin and tags ----
+
+$("#pin-note").onclick = () => {
+  const note = current();
+  if (!note) return;
+  edit(note, { pinned: !note.pinned });
+  showNote(note, { refill: false });
+  renderList();
+};
+
+function renderNoteTags(note) {
+  $("#note-tags").replaceChildren(...note.tags.map((tag) =>
+    h("li", { class: "tag" }, `#${tag}`,
+      !note.unreadable && h("button", {
+        class: "remove", "aria-label": `Remove tag ${tag}`, title: "Remove tag",
+        onclick: () => {
+          edit(note, { tags: note.tags.filter((t) => t !== tag) });
+          showNote(note, { refill: false });
+          $("#tag-input").focus();
+        },
+      }, "×"))));
+}
+
+function addTags(text) {
+  const note = current();
+  if (!note) return;
+  const added = text.split(",").map(normalizeTag).filter((t) => t && !hasTag(note.tags, t));
+  if (added.length === 0) return;
+  edit(note, { tags: uniqueTags([...note.tags, ...added]) });
+  showNote(note, { refill: false });
+}
+
+const tagInput = $("#tag-input");
+tagInput.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.isComposing) return;
+  e.preventDefault();
+  addTags(tagInput.value);
+  tagInput.value = "";
+});
+// A comma ends a tag too (phone keyboards don't always send Enter as a key).
+tagInput.addEventListener("input", () => {
+  const i = tagInput.value.lastIndexOf(",");
+  if (i === -1) return;
+  addTags(tagInput.value.slice(0, i));
+  tagInput.value = tagInput.value.slice(i + 1);
 });
 
 // ---- Edit / Split / Preview ----
@@ -374,7 +388,7 @@ editor.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !mod && !e.isComposing && continueList(editor)) e.preventDefault();
   else if (mod && e.key === "b") (e.preventDefault(), actions.bold());
   else if (mod && e.key === "i") (e.preventDefault(), actions.italic());
-  else if (mod && e.key === "s") (e.preventDefault(), save(current));
+  else if (mod && e.key === "s") (e.preventDefault(), store.sync()); // already saved here: send now
 });
 
 // ---- Buttons ----
@@ -391,48 +405,100 @@ $("#new-note").onclick = () => {
 $("#back").onclick = () => (location.hash = "");
 
 $("#delete-note").onclick = async () => {
-  const note = current;
+  const note = current();
   const { title } = summary(note.body);
   if (!confirm(`Delete "${title || "this note"}"?`)) return;
-  try {
-    if (note.saved) await api("DELETE", `/notes/${note.id}`);
-  } catch (err) {
-    return showError(err.message);
-  }
-  note.dirty = false;
   notes.delete(note.id);
   location.hash = "";
+  await store.deleteNote(note.id); // works offline: sent with the next sync
 };
+
+$("#app-switch").append(appLinks("notes")); // switch to the other apps
 
 $("#logout").onclick = async () => {
-  await saveAll();
-  const unsaved = [...notes.values()].filter((n) => n.dirty && (n.saved || n.body.trim())).length;
-  if (unsaved && !confirm(`${unsaved} note(s) couldn't be saved and will be lost. Log out anyway?`)) return;
-  await auth.logout();
-  notes.clear();
-  current = null;
-  history.replaceState(null, "", "/");
-  start();
+  await store.sync();
+  const pending = await store.pendingCount();
+  if (pending && !confirm(`${pending} note(s) haven't reached the server yet and will be lost. Log out anyway?`)) return;
+  await auth.logout(); // ends the session for all apps, forgets the key here
+  await store.clearAll();
+  showLogin();
 };
 
-// ---- Start ----
+// ---- Login (shared with the other apps, see /auth.js) ----
 
-let starting = null;
-function start() {
-  starting ??= showApp().finally(() => (starting = null));
-  return starting;
+let loggingIn = null;
+function showLogin() {
+  loggingIn ??= (async () => {
+    store.setKey(null); // no syncing while logged out
+    notes.clear();
+    currentId = null;
+    history.replaceState(null, "", "/");
+    $("#app").hidden = true;
+    $("#loading").hidden = true;
+    await loggedIn(await auth.ensureSession($("#auth-view"), "Notes"));
+  })().finally(() => (loggingIn = null));
+  return loggingIn;
 }
 
-async function showApp() {
+store.bus.addEventListener("auth-required", sessionEnded);
+
+/// No longer logged in (logged out in another app, or the session expired):
+/// hide the notes and forget this device's copy of them, like logging out.
+/// Except changes not yet on the server: those stay until the same account
+/// logs in again (another account's login clears them, see loggedIn).
+async function sessionEnded() {
   $("#app").hidden = true;
-  $("#loading").hidden = true;
-  session = await auth.ensureSession($("#auth-view"), "Notes");
-  $("#username").textContent = session.me.username;
+  if (!(await store.pendingCount())) await store.clearAll();
+  return showLogin(); // also forgets the key (auth.ensureSession)
+}
+
+async function loggedIn({ me, key }) {
+  const previous = await store.getMeta("user");
+  if (previous && previous.id !== me.id) await store.clearAll(); // another account's notes
+  await store.setMeta("user", { id: me.id, username: me.username });
+  await start(me, key);
+}
+
+let started = false;
+async function start(me, key) {
+  store.setKey(key);
+  $("#username").textContent = me.username;
   notes.clear();
-  await loadNotes().catch((err) => showError(err.message));
+  for (const note of await store.allNotes()) notes.set(note.id, note);
+  $("#loading").hidden = true;
   $("#app").hidden = false;
   applyMode();
   route();
+  showSyncStatus();
+  if (started) return void store.sync();
+  started = true;
+  store.startAutoSync();
 }
 
-start().catch((err) => showError(err.message));
+// ---- Start-up ----
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register("/sw.js");
+  // A new version was installed: reload to use it. Everything typed is
+  // already stored, but don't pull the text away while a note is open:
+  // wait until the app is in the background.
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController) return;
+    if (!currentId || document.visibilityState === "hidden") return location.reload();
+    document.addEventListener("visibilitychange", () => location.reload(), { once: true });
+  });
+}
+
+async function boot() {
+  registerServiceWorker();
+  // Unlocked before on this device. If the server can be reached, first make
+  // sure the session is still valid (logging out in another app ends it);
+  // offline, the cached session is used, and sync checks later.
+  const session = await auth.cachedSession();
+  if (!session) return showLogin();
+  if ((await auth.sessionStillValid(session)) === false) return sessionEnded();
+  return loggedIn(session);
+}
+boot().catch((err) => showError(err.message));
