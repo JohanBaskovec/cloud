@@ -17,8 +17,11 @@ update() { # repository, apps...
     local repo=$1 url version commit sum app port
     shift
     url=https://github.com/JohanBaskovec/$repo/releases/download/dev-build
-    # Nothing published yet, or no network: next time.
-    version=$(curl -fsSL -m 20 --max-filesize 1000 "$url/version.txt" 2>/dev/null) || return 0
+    local code
+    code=$(curl -sSL -m 20 --max-filesize 1000 -o "$tmp/version" -w '%{http_code}' "$url/version.txt") || { echo "$repo: can't reach GitHub"; return 1; }
+    [ "$code" != 404 ] || return 0 # nothing published yet, or being replaced: next time
+    [ "$code" = 200 ] || { echo "$repo: GitHub answered $code"; return 1; }
+    version=$(cat "$tmp/version")
     [[ $version =~ ^([0-9a-f]{40})\ ([0-9a-f]{64})$ ]] || { echo "$repo: strange version.txt"; return 1; }
     commit=${BASH_REMATCH[1]} sum=${BASH_REMATCH[2]}
     [ "$version" != "$(cat "$VERSIONS/$repo" 2>/dev/null)" ] || return 0
