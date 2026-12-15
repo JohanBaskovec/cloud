@@ -24,8 +24,8 @@ jobs:
           persist-credentials: false
       # As root: the tests use the same paths as the server.
       - run: sudo -H bash scripts/cloud-setup.sh
-      - run: sudo -H scripts/test-local.sh
-      - run: sudo -H scripts/test-local.sh firefox
+      - run: sudo -H scripts/ci-run.sh scripts/test-local.sh
+      - run: sudo -H scripts/ci-run.sh scripts/test-local.sh firefox
 
   android-tests:
     runs-on: ubuntu-24.04
@@ -36,7 +36,10 @@ jobs:
           persist-credentials: false
       - run: sudo -H bash scripts/cloud-setup.sh
       - run: sudo -H bash -c '. ~/.cargo/env && cargo build -p todo'
-      - run: sudo -H ANDROID_HOME=/opt/android-sdk /root/e2e-venv/bin/python -I android/e2e/test_android.py
+      # GitHub's JAVA_HOME is Java 17; cloud-setup.sh installed 21.
+      - run: >
+          sudo -H ANDROID_HOME=/opt/android-sdk JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+          scripts/ci-run.sh /root/e2e-venv/bin/python -I android/e2e/test_android.py
 
   build:
     runs-on: ubuntu-24.04
