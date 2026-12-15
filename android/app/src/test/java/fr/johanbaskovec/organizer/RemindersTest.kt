@@ -38,7 +38,9 @@ class RemindersTest {
         app.offline = true
         shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         repo.open()
+        app.calendar.open()
         repo.withDb { it.setMeta("cursor", "1"); it.setMeta("reminders-started", "1") }
+        app.calendar.withDb { it.setMeta("cursor", "1"); it.setMeta("reminders-started", "1") }
     }
 
     private suspend fun todo(title: String, daysLater: Long = 0, time: String = "12:00", reminder: Int? = 0): String {
@@ -48,7 +50,7 @@ class RemindersTest {
         return id
     }
 
-    private suspend fun at(minutesAfterNoon: Long) = app.reminders.update(repo, noon.plusMinutes(minutesAfterNoon).toInstant())
+    private suspend fun at(minutesAfterNoon: Long) = app.reminders.update(repo, app.calendar, noon.plusMinutes(minutesAfterNoon).toInstant())
 
     @Test fun `one alarm, for the next reminder, following the edits`() = runBlocking {
         assertNull(nextAlarm)
@@ -115,8 +117,30 @@ class RemindersTest {
         todo("now"); todo("tomorrow", daysLater = 1)
         at(0)
         assertNotNull(nextAlarm)
-        repo.logout()
+        app.account.logout()
         assertNull(nextAlarm)
         assertEquals(emptyList<String>(), shown)
+    }
+
+    @Test fun `events, and each occurrence of repeating ones`() = runBlocking {
+        val dentist = CalendarEvent("e", "Dentist", start = stored(noon, false), end = stored(noon.plusHours(1), false), reminder = 10)
+        val gym = CalendarEvent("s", "Gym", start = stored(noon.plusHours(1), false), end = stored(noon.plusHours(2), false),
+            reminder = 0, repeat = Repeat(Repeat.DAILY))
+        app.calendar.save(listOf(dentist, gym))
+        assertEquals(noon.minusMinutes(10).toInstant(), nextAlarm)
+        at(-10)
+        assertEquals(listOf("Dentist"), shown)
+        assertEquals(noon.plusHours(1).toInstant(), nextAlarm)
+        at(60)
+        assertEquals(setOf("Dentist", "Gym"), shown.toSet())
+        assertEquals(noon.plusDays(1).plusHours(1).toInstant(), nextAlarm)
+        // Tomorrow's is deleted ("this event"): the alarm moves to the day after.
+        app.calendar.save(listOf(app.calendar.data.value.events.single { it.id == "s" }.copy(exdates = listOf(noon.plusDays(1).toLocalDate().toString()))))
+        at(61)
+        assertEquals(noon.plusDays(2).plusHours(1).toInstant(), nextAlarm)
+        at(24 * 60 + 60)
+        assertEquals("nothing for the deleted one", emptyList<String>(), shown)
+        at(2 * 24 * 60 + 60)
+        assertEquals(listOf("Gym"), shown)
     }
 }

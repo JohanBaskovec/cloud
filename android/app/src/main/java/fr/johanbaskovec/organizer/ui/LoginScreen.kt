@@ -37,7 +37,7 @@ import fr.johanbaskovec.organizer.BuildConfig
 @Composable
 fun LoginScreen(model: MainViewModel) {
     val state by model.login.collectAsStateWithLifecycle()
-    val notice by model.repository.loggedOutNotice.collectAsStateWithLifecycle()
+    val notice by model.account.loggedOutNotice.collectAsStateWithLifecycle()
     LoginForm(state, notice, model::login)
 }
 

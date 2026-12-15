@@ -33,7 +33,7 @@ class ScreensTest {
         }
     } catch (e: Throwable) {
         println(ui.onAllNodes(isRoot()).printToString(50))
-        println("loaded ${app.repository.data.value.loaded}, session ${app.repository.session.value}, ${app.repository.status.value}")
+        println("loaded ${app.repository.data.value.loaded}, session ${app.account.session.value}, ${app.repository.status.value}")
         throw e
     }
     private fun waitForText(text: String) = waitFor(text) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
@@ -51,7 +51,7 @@ class ScreensTest {
 
     private fun login() {
         waitFor("start") { app.repository.data.value.loaded }
-        if (app.repository.session.value != null) return
+        if (app.account.session.value != null) return
         waitForText("Username")
         ui.onNodeWithText("Username").performTextInput(System.getenv("E2E_USER")!!)
         ui.onNodeWithText("Password").performTextInput(System.getenv("E2E_PASSWORD")!!)
@@ -119,9 +119,52 @@ class ScreensTest {
 
         waitFor("everything sent") { app.repository.status.value.let { it.pending == 0 && it.state == SyncState.SYNCED } }
 
+        // The calendar: the website's events and the other phone's, and a new one.
+        val events = { app.calendar.data.value.events }
+        ui.onAllNodesWithText("Calendar").filterToOne(hasClickAction()).performClick()
+        ui.onNodeWithContentDescription("Menu").performClick()
+        waitForText("Show as a list")
+        ui.onNodeWithText("Show as a list").performClick()
+        waitForText("Dentist 🦷 (moved)")
+        shot("agenda")
+        ui.onNodeWithContentDescription("New event").performClick()
+        waitForText("Title")
+        ui.onNodeWithText("Title").performTextInput("Typed in the calendar")
+        ui.onNodeWithText("No reminder").performClick()
+        ui.onNodeWithText("10 minutes before").performClick()
+        shot("event-editor")
+        ui.onNodeWithText("Save").performScrollTo().performClick()
+        waitFor("event saved") { events().any { it.title == "Typed in the calendar" && it.reminder == 10 && it.remindAt != null } }
+        ui.onNodeWithContentDescription("Menu").performClick()
+        waitForText("Show the month")
+        ui.onNodeWithText("Show the month").performClick()
+        shot("month")
+
+        // The notes: a new one, with a box ticked in the preview.
+        val notes = { app.notes.data.value.notes }
+        ui.onAllNodesWithText("Notes").filterToOne(hasClickAction()).performClick()
+        waitForText("Recette")
+        shot("notes")
+        ui.onNodeWithContentDescription("New note").performClick()
+        waitFor("the editor") { ui.onAllNodesWithContentDescription("Note text").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("Note text").performTextInput("Typed in the notes app\n- [ ] first")
+        waitFor("note saved") { notes().any { it.body == "Typed in the notes app\n- [ ] first" } }
+        ui.onNodeWithContentDescription("Preview").performClick()
+        waitFor("the preview") { ui.onAllNodes(isToggleable() and hasText("first")).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(isToggleable() and hasText("first")).performClick()
+        waitFor("ticked") { notes().any { it.body == "Typed in the notes app\n- [x] first" } }
+        shot("note-preview")
+        ui.onNodeWithContentDescription("Back to the list").performClick()
+        waitForText("Typed in the notes app")
+
+        waitFor("everything sent") {
+            listOf(app.calendar.status.value, app.notes.status.value).all { it.pending == 0 && it.state == SyncState.SYNCED }
+        }
+
         ui.onNodeWithContentDescription("Menu").performClick()
         ui.onNodeWithText("Log out", substring = true).performClick()
         waitForText("Username")
         assertEquals(0, todos.size)
+        assertEquals(listOf(0, 0), listOf(app.calendar.data.value.events.size, app.notes.data.value.notes.size))
     }
 }

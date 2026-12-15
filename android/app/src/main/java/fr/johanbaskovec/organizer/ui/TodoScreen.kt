@@ -91,10 +91,9 @@ import java.time.format.FormatStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TodoScreen(model: MainViewModel, data: Todos, username: String, allowNotifications: (banner: Boolean) -> Unit) {
+fun TodoScreen(model: MainViewModel, data: Todos, account: AccountActions, allowNotifications: (banner: Boolean) -> Unit) {
     val listId by model.listId.collectAsStateWithLifecycle()
     val sort by model.sort.collectAsStateWithLifecycle()
-    val status by model.repository.status.collectAsStateWithLifecycle()
     val allowed by model.notificationsAllowed.collectAsStateWithLifecycle()
     // "Today 14:00" becomes overdue as time passes.
     val now by produceState(ZonedDateTime.now(), data) {
@@ -105,7 +104,6 @@ fun TodoScreen(model: MainViewModel, data: Todos, username: String, allowNotific
     val todos = remember(data, list.id, sort) { data.todos.inList(list.id, data.lists).sorted(sort) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var listDialog by rememberSaveable { mutableStateOf<ListDialog?>(null) }
-    var confirmLogout by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -124,13 +122,8 @@ fun TodoScreen(model: MainViewModel, data: Todos, username: String, allowNotific
             TopAppBar(
                 title = { Text(list.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold) },
                 actions = {
-                    Text(status.short(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Menu(
-                        username, status, sort,
-                        onSort = model::setSort, onRename = { listDialog = ListDialog.RENAME },
-                        onSync = { model.sync() },
-                        onLogout = { if (status.pending > 0) confirmLogout = true else model.logout() },
-                    )
+                    Text(account.status.short(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Menu(account, sort, onSort = model::setSort, onRename = { listDialog = ListDialog.RENAME })
                 },
             )
         },
@@ -180,37 +173,10 @@ fun TodoScreen(model: MainViewModel, data: Todos, username: String, allowNotific
             onDelete = { model.deleteList(list.id) },
         )
     }
-    if (confirmLogout) {
-        AlertDialog(
-            onDismissRequest = { confirmLogout = false },
-            title = { Text("Log out?") },
-            text = { Text("${status.pending} change(s) haven't reached the server yet and will be lost.") },
-            confirmButton = { TextButton({ confirmLogout = false; model.logout() }) { Text("Log out") } },
-            dismissButton = { TextButton({ confirmLogout = false }) { Text("Cancel") } },
-        )
-    }
 }
-
-private fun SyncStatus.short() = when (state) {
-    SyncState.OFFLINE -> if (pending > 0) "Offline · $pending to sync" else "Offline"
-    SyncState.ERROR -> "Sync error"
-    else -> ""
-}
-
-private fun SyncStatus.long(): String = when {
-    state == SyncState.ERROR -> "Sync failed: $error"
-    state == SyncState.OFFLINE -> "Offline: changes are saved on this phone."
-    lastSync != null -> "Last synced ${clock(lastSync)}"
-    else -> "Not synced yet"
-}
-
-private fun clock(at: Instant) = at.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
 
 @Composable
-private fun Menu(
-    username: String, status: SyncStatus, sort: Sort,
-    onSort: (Sort) -> Unit, onRename: () -> Unit, onSync: () -> Unit, onLogout: () -> Unit,
-) {
+private fun Menu(account: AccountActions, sort: Sort, onSort: (Sort) -> Unit, onRename: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     fun close(action: () -> Unit) = { open = false; action() }
     Box {
@@ -221,14 +187,7 @@ private fun Menu(
                 close { onSort(if (sort == Sort.DUE) Sort.MANUAL else Sort.DUE) },
             )
             DropdownMenuItem({ Text("Rename list") }, close(onRename))
-            HorizontalDivider()
-            DropdownMenuItem({
-                Column {
-                    Text("Sync now")
-                    Text(status.long(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }, close(onSync))
-            DropdownMenuItem({ Text("Log out $username") }, close(onLogout))
+            AccountMenuItems(account) { open = false }
         }
     }
 }

@@ -22,9 +22,11 @@ android {
         minSdk = 26
         targetSdk = 36
         // Raise both for every APK given to a phone: Android refuses older codes.
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
         buildConfigField("String", "TODO_URL", "\"${providers.gradleProperty("todoUrl").getOrElse("https://todo.johanbaskovec.fr")}\"")
+        buildConfigField("String", "CALENDAR_URL", "\"${providers.gradleProperty("calendarUrl").getOrElse("https://calendar.johanbaskovec.fr")}\"")
+        buildConfigField("String", "NOTES_URL", "\"${providers.gradleProperty("notesUrl").getOrElse("https://notes.johanbaskovec.fr")}\"")
     }
     signingConfigs {
         create("release") {

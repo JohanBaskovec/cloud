@@ -30,13 +30,12 @@ data class Todos(
 class TodoRepository(
     private val db: LocalDb,
     private val api: Api,
-    private val sessions: SessionStore,
+    private val account: Account,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** Called after the todos changed here, for the reminders. [edited]: by the user, so there's something to send. */
     private val onChange: suspend (edited: Boolean) -> Unit = {},
-) {
-    private val _session = MutableStateFlow<Session?>(null)
-    val session: StateFlow<Session?> = _session.asStateFlow()
+) : AccountData {
+    val session: StateFlow<Session?> get() = account.session
 
     private val _data = MutableStateFlow(Todos())
     val data: StateFlow<Todos> = _data.asStateFlow()
@@ -44,19 +43,21 @@ class TodoRepository(
     private val _status = MutableStateFlow(SyncStatus())
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
 
-    /** Why the user was logged out, for the login screen. */
-    private val _loggedOutNotice = MutableStateFlow("")
-    val loggedOutNotice: StateFlow<String> = _loggedOutNotice.asStateFlow()
-
     private val dbLock = Mutex() // reads and the writes based on them go together
     private val syncLock = Mutex() // one sync at a time
     private var opened = false
 
+    init {
+        account.register(this)
+    }
+
     /** Load the session and the todos, once per process. */
     suspend fun open() = withContext(io) {
+        account.open()
         dbLock.withLock {
             if (opened) return@withContext
-            _session.value = sessions.load()
+            // Logged in while this copy wasn't listening (an older version of the app): another account's?
+            account.session.value?.let { if (db.meta(USER) != it.userId.toString()) loggedInAs(it.userId) }
             refresh()
             opened = true
         }
@@ -73,42 +74,25 @@ class TodoRepository(
 
     // ---- Session ----
 
-    suspend fun login(username: String, password: String) {
-        if (username.isBlank() || password.isEmpty()) throw UserError("Please enter a username and a password.")
-        val session = withContext(Dispatchers.Default) { api.login(username.trim(), password) }
-        withContext(io) {
-            syncLock.withLock {
-                dbLock.withLock {
-                    // Another account's copy. Unsent changes of the same account are kept.
-                    if (db.meta(USER) != session.userId.toString()) db.clear()
-                    db.setMeta(USER, session.userId.toString())
-                    sessions.save(session)
-                    refresh()
-                    _loggedOutNotice.value = ""
-                    _session.value = session
-                }
-            }
-        }
-    }
-
-    /** Forgets this device's copy, including changes the server doesn't have yet. */
-    suspend fun logout() {
-        val session = _session.value ?: return
-        withContext(io) {
-            runCatching { api.logout(session.token) } // offline: the session expires by itself
-            endSession(keepUnsent = false)
-        }
-    }
-
-    private suspend fun endSession(keepUnsent: Boolean) {
+    override suspend fun loggedIn(userId: Long) = withContext(io) {
         dbLock.withLock {
-            sessions.clear()
-            _session.value = null
+            loggedInAs(userId)
+            refresh()
+        }
+    }
+
+    /** Another account's copy is forgotten. Unsent changes of the same account are kept. */
+    private fun loggedInAs(userId: Long) {
+        if (db.meta(USER) != userId.toString()) db.clear()
+        db.setMeta(USER, userId.toString())
+    }
+
+    override suspend fun loggedOut(keepUnsent: Boolean) = withContext(io) {
+        dbLock.withLock {
             if (!keepUnsent || db.pendingCount() == 0) db.clear()
             refresh()
             _status.value = SyncStatus(pending = db.pendingCount())
         }
-        onChange(false)
     }
 
     // ---- Edits ----
@@ -119,7 +103,7 @@ class TodoRepository(
     private suspend fun edit(block: () -> Unit) {
         withContext(io) {
             dbLock.withLock {
-                if (_session.value == null) return@withContext
+                if (account.session.value == null) return@withContext
                 db.transaction(block)
                 refresh()
             }
@@ -194,15 +178,14 @@ class TodoRepository(
     /** Returns false if it should be tried again later (no connection, server error). */
     suspend fun sync(): Boolean = withContext(io) {
         syncLock.withLock {
-            val session = _session.value ?: return@withContext true
+            val session = account.session.value ?: return@withContext true
             _status.update { it.copy(state = SyncState.SYNCING) }
             try {
                 do { val more = syncOnce(session) } while (more)
                 _status.update { it.copy(state = SyncState.SYNCED, lastSync = Instant.now(), error = "") }
                 true
             } catch (_: AuthRequired) {
-                _loggedOutNotice.value = "You've been logged out. Please log in again."
-                endSession(keepUnsent = true)
+                account.sessionEnded(session)
                 true
             } catch (_: OfflineError) {
                 _status.update { it.copy(state = SyncState.OFFLINE) }
@@ -233,7 +216,7 @@ class TodoRepository(
         val newLists = reply.lists.mapNotNull { it.decrypted(key) }
 
         val more = dbLock.withLock {
-            if (_session.value !== session) return false // logged out meanwhile
+            if (account.session.value !== session) return false // logged out meanwhile
             db.transaction {
                 val local = db.pending().associateBy { it.kind to it.id }
                 // Edited again on this device while syncing: keep that, it goes next time.

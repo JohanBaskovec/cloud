@@ -1,9 +1,12 @@
 package fr.johanbaskovec.organizer
 
 import android.app.Application
+import fr.johanbaskovec.organizer.data.Account
 import fr.johanbaskovec.organizer.data.Api
+import fr.johanbaskovec.organizer.data.CalendarRepository
 import fr.johanbaskovec.organizer.data.KeystoreVault
 import fr.johanbaskovec.organizer.data.LocalDb
+import fr.johanbaskovec.organizer.data.NotesRepository
 import fr.johanbaskovec.organizer.data.SessionStore
 import fr.johanbaskovec.organizer.data.TodoRepository
 import fr.johanbaskovec.organizer.reminders.Reminders
@@ -11,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -20,27 +24,62 @@ open class App : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val reminders by lazy { Reminders(this) }
-    open val repository by lazy {
-        TodoRepository(LocalDb(this), Api(BuildConfig.TODO_URL), SessionStore(this, KeystoreVault()), onChange = ::todosChanged)
+
+    /** One login for the three apps; each has its own server and its own database on the phone. */
+    open val account by lazy { Account(Api(BuildConfig.TODO_URL), SessionStore(this, KeystoreVault())) }
+    open val repository by lazy { TodoRepository(LocalDb(this), Api(BuildConfig.TODO_URL), account, onChange = ::todosChanged) }
+    open val calendar by lazy {
+        CalendarRepository(LocalDb(this, "calendar.db"), Api(BuildConfig.CALENDAR_URL), account, onChange = ::eventsChanged)
+    }
+    open val notes: NotesRepository by lazy { NotesRepository(LocalDb(this, "notes.db"), Api(BuildConfig.NOTES_URL), account, onChange = ::notesChanged) }
+
+    /** Edits that must be saved in the order they were made (typing in a note), one after the other. */
+    private val serial = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    fun inOrder(edit: suspend () -> Unit) {
+        serial.trySend(edit)
     }
 
-    private var soon: Job? = null
+    private val soon = HashMap<String, Job>()
 
-    protected suspend fun todosChanged(edited: Boolean) {
-        if (edited) {
-            SyncWorker.syncSoon(this)
-            soon?.cancel()
-            soon = scope.launch {
-                delay(300) // batch quick successive edits
-                scope.launch { repository.sync() } // a newer edit must not cancel a sync under way
+    /** Sync soon: [delayMs] batches quick successive edits. Also later in the background, if the app closes first. */
+    private fun syncSoon(name: String, delayMs: Long, sync: suspend () -> Boolean) {
+        SyncWorker.syncSoon(this)
+        synchronized(soon) {
+            soon[name]?.cancel()
+            soon[name] = scope.launch {
+                delay(delayMs)
+                scope.launch { sync() } // a newer edit must not cancel a sync under way
             }
         }
-        reminders.update(repository)
+    }
+
+    protected suspend fun todosChanged(edited: Boolean) {
+        if (edited) syncSoon("todos", 300) { repository.sync() }
+        updateReminders()
+    }
+
+    protected suspend fun eventsChanged(edited: Boolean) {
+        if (edited) syncSoon("calendar", 300) { calendar.sync() }
+        updateReminders()
+    }
+
+    protected fun notesChanged(): Unit = syncSoon("notes", 800) { notes.sync() }
+
+    suspend fun updateReminders() = reminders.update(repository, calendar)
+
+    /** Everything, as when the app is opened. Returns false if something should be tried again later. */
+    suspend fun syncAll(): Boolean {
+        val results = listOf(repository.sync(), calendar.sync(), notes.sync())
+        return results.all { it }
     }
 
     override fun onCreate() {
         super.onCreate()
+        // All three now, so that logging in or out reaches each one's copy.
+        listOf(repository, calendar, notes)
+        account.onChange = ::updateReminders
         SyncWorker.schedulePeriodic(this)
-        scope.launch { reminders.update(repository) }
+        scope.launch { for (edit in serial) runCatching { edit() } }
+        scope.launch { updateReminders() }
     }
 }
