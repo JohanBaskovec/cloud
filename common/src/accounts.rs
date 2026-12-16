@@ -1,9 +1,8 @@
 //! User accounts and login sessions, shared by all apps, with end-to-end
 //! encryption keys.
 //!
-//! Every app opens the same accounts database, and the session cookie is set
-//! on the parent domain (`COOKIE_DOMAIN`), so one session works with all of
-//! them.
+//! Every app opens the same accounts database, so one session works with all
+//! of them.
 //!
 //! The password never reaches the server. The Android app derives two keys
 //! from it (see its `data/E2ee.kt`): a login key, sent here instead of the password,

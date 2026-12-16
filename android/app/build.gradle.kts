@@ -15,9 +15,12 @@ android {
         // Local builds only: releases get theirs from GitHub (releaseBuild, below).
         versionCode = 2
         versionName = "0.2"
-        buildConfigField("String", "TODO_URL", "\"${providers.gradleProperty("todoUrl").getOrElse("https://todo.johanbaskovec.fr")}\"")
-        buildConfigField("String", "CALENDAR_URL", "\"${providers.gradleProperty("calendarUrl").getOrElse("https://calendar.johanbaskovec.fr")}\"")
-        buildConfigField("String", "NOTES_URL", "\"${providers.gradleProperty("notesUrl").getOrElse("https://notes.johanbaskovec.fr")}\"")
+        // One address; nginx sends /todo/, /calendar/ and /notes/ to each server
+        // (deploy/nginx/sites-available/organizer.johanbaskovec.fr).
+        for (app in listOf("todo", "calendar", "notes")) {
+            val url = providers.gradleProperty("${app}Url").getOrElse("https://organizer.johanbaskovec.fr/$app") // others: for tests
+            buildConfigField("String", "${app.uppercase()}_URL", "\"$url\"")
+        }
         buildConfigField("String", "COOKIE_NAME", "\"session\"")
         manifestPlaceholders["label"] = "Organizer"
     }
@@ -30,13 +33,14 @@ android {
         }
         debug { applicationIdSuffix = ".debug" }
         // "Organizer dev": a separate app next to the real one, for the dev sites.
-        // Built by GitHub, signed by the server with its own key (deploy/dev/README.md).
+        // Built by GitHub and signed there with its own key, like the real one
+        // (.github/workflows/dev.yml, deploy/dev/README.md).
         create("dev") {
             initWith(getByName("release"))
             applicationIdSuffix = ".dev"
             signingConfig = null
             for (app in listOf("todo", "calendar", "notes")) {
-                val url = providers.gradleProperty("${app}Url").getOrElse("https://$app-dev.johanbaskovec.fr") // others: for the emulator test
+                val url = providers.gradleProperty("${app}Url").getOrElse("https://organizer-dev.johanbaskovec.fr/$app") // others: for the emulator test
                 buildConfigField("String", "${app.uppercase()}_URL", "\"$url\"")
             }
             buildConfigField("String", "COOKIE_NAME", "\"session_dev\"")

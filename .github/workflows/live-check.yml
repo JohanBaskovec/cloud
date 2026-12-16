@@ -27,9 +27,6 @@ jobs:
           persist-credentials: false
       - run: >
           scripts/ci-run.sh python3 -I scripts/check-live.py --ref origin/main
-          todo=https://todo.johanbaskovec.fr
-          calendar=https://calendar.johanbaskovec.fr
-          notes=https://notes.johanbaskovec.fr
           organizer=https://organizer.johanbaskovec.fr
 
   # GitHub stops the hourly runs of a public repository after 60 days without

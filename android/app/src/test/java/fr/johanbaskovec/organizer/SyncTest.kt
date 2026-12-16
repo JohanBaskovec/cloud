@@ -37,10 +37,10 @@ class SyncTest {
         private val context = ApplicationProvider.getApplicationContext<TestApp>()
         private val http = OkHttpClient.Builder().addInterceptor { if (offline) throw IOException("offline") else it.proceed(it.request()) }.build()
         val db = LocalDb(context, "$name.db")
-        val account = Account(Api(serverUrl!!, http), SessionStore(context, PlainVault, name))
-        val repo = TodoRepository(db, Api(serverUrl!!, http), account)
-        val calendar = CalendarRepository(LocalDb(context, "$name-calendar.db"), Api(calendarUrl!!, http), account)
-        val notes = NotesRepository(LocalDb(context, "$name-notes.db"), Api(notesUrl!!, http), account)
+        val account = Account(testApi(serverUrl!!, http), SessionStore(context, PlainVault, name))
+        val repo = TodoRepository(db, testApi(serverUrl!!, http), account)
+        val calendar = CalendarRepository(LocalDb(context, "$name-calendar.db"), testApi(calendarUrl!!, http), account)
+        val notes = NotesRepository(LocalDb(context, "$name-notes.db"), testApi(notesUrl!!, http), account)
         val todos get() = repo.data.value.todos
         fun todo(title: String) = todos.single { it.title == title }
         fun titles(list: String) = repo.data.value.let { d -> d.todos.inList(d.lists.single { it.name == list }.id, d.lists).sorted(Sort.MANUAL).map { it.title } }
@@ -161,7 +161,7 @@ class SyncTest {
         a.offline = true
         a.repo.addTodo("Typed while logged out", DEFAULT_LIST)
         a.offline = false
-        Api(serverUrl!!).logout(a.repo.session.value!!.token) // the session ends behind the app's back
+        testApi(serverUrl!!).logout(a.repo.session.value!!.token) // the session ends behind the app's back
         a.repo.sync()
         assertNull(a.repo.session.value)
         assertTrue(a.account.loggedOutNotice.value.contains("logged out"))
@@ -274,9 +274,9 @@ class SyncTest {
 
         val token = z.repo.session.value!!.token
         val json = kotlinx.serialization.json.Json { encodeDefaults = true }
-        val todos = json.encodeToString(Api(serverUrl!!).sync(SyncRequest(0, emptyList(), emptyList()), token))
-        val events = json.encodeToString(Api(calendarUrl!!).calendarSync(CalendarSyncRequest(0, emptyList()), token))
-        val notes = Api(notesUrl!!).notes(token, null).body
+        val todos = json.encodeToString(testApi(serverUrl!!).sync(SyncRequest(0, emptyList(), emptyList()), token))
+        val events = json.encodeToString(testApi(calendarUrl!!).calendarSync(CalendarSyncRequest(0, emptyList()), token))
+        val notes = testApi(notesUrl!!).notes(token, null).body
         assertTrue(todos.length > 1000 && events.length > 1000 && notes.length > 1000)
         // With a quote: three letters alone turn up by chance in encrypted data.
         for ((name, raw, secrets) in listOf(

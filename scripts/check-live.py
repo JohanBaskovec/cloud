@@ -3,7 +3,7 @@
 pages and scripts of a commit of the main branch: someone who took over the
 server could otherwise change them, e.g. the link to the Android app.
 
-    scripts/check-live.py [--ref main] todo=https://todo.example calendar=... notes=...
+    scripts/check-live.py [--ref main] organizer=https://organizer.example
 
 Run every hour by .github/workflows/live-check.yml. For each site it looks for
 a commit of the branch (the newest first) whose files are all what the site

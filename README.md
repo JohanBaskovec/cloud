@@ -4,12 +4,17 @@ An Android app ([android/README.md](android/README.md)) and its servers: a
 Cargo workspace with three small Rust APIs that share one account system. The
 servers only store encrypted data; the app does the encryption.
 
-| Crate       | What                                                        | Port | URL                              |
-|-------------|-------------------------------------------------------------|------|----------------------------------|
-| `common/`   | Shared library: accounts and sessions, API errors, server helpers, the page that links to the app | | https://organizer.johanbaskovec.fr (the todo server answers there) |
-| `todo/`     | Todo lists: `POST /api/sync`                                | 3000 | https://todo.johanbaskovec.fr     |
-| `calendar/` | Events, repeating ones too: `POST /api/sync`                | 3001 | https://calendar.johanbaskovec.fr |
-| `notes/`    | Markdown notes: `/api/notes`                                | 3002 | https://notes.johanbaskovec.fr    |
+| Crate       | What                                                        | Port | Under                                  |
+|-------------|-------------------------------------------------------------|------|----------------------------------------|
+| `common/`   | Shared library: accounts and sessions, API errors, server helpers, the page that links to the app | | |
+| `todo/`     | Todo lists: `POST /api/sync`; also the accounts, for the app | 3000 | https://organizer.johanbaskovec.fr/todo/ |
+| `calendar/` | Events, repeating ones too: `POST /api/sync`                | 3001 | https://organizer.johanbaskovec.fr/calendar/ |
+| `notes/`    | Markdown notes: `/api/notes`                                | 3002 | https://organizer.johanbaskovec.fr/notes/ |
+
+One address: nginx sends each prefix to its server and removes it
+(`deploy/nginx/sites-available/organizer.johanbaskovec.fr`), and
+https://organizer.johanbaskovec.fr itself shows the page with the link to the
+app. The dev copies are the same on https://organizer-dev.johanbaskovec.fr.
 
 There were websites too, until the app could do everything; they were removed
 (the git history has them). Outside `/api`, every server shows the same page
@@ -22,9 +27,8 @@ config and nightly backup are still here, with the rest of the server setup.
 
 ## Shared accounts
 
-All apps open the same accounts database (`ACCOUNTS_DATABASE_URL`) and set the
-session cookie on the parent domain (`COOKIE_DOMAIN=johanbaskovec.fr`), so one
-session works with every server. Each server keeps its own data in its own
+All apps open the same accounts database (`ACCOUNTS_DATABASE_URL`), so one
+session (the cookie the app sends) works with every server. Each server keeps its own data in its own
 database, keyed by the account's `user_id`. Account ids are never reused.
 
 A session lasts 30 days from its last use: it's renewed at most once a day,
@@ -88,7 +92,8 @@ Against a server taken over:
     python3 -I common/e2e/test_api.py             # the servers: page, headers, accounts' rules
     ANDROID_HOME=/opt/android-sdk python3 -I android/e2e/test_android.py   # the app against local servers
 
-Both start their own servers, on temporary databases.
+Both start their own servers, on temporary databases; the Android one puts
+nginx in front, with the server's configuration (`deploy/nginx/`).
 
 ## Deploy (on this server)
 
@@ -113,7 +118,8 @@ databases are kept 14 days in `/var/backups/apps/` (see `deploy/backup/README.md
 |-------------------------|-------------------------------------------------|
 | `DATABASE_URL`          | The app's own SQLite database                   |
 | `ACCOUNTS_DATABASE_URL` | Shared accounts database                        |
-| `COOKIE_DOMAIN`         | Parent domain; unset = this host only           |
+| `COOKIE_DOMAIN`         | Parent domain; unset (as now) = this host only  |
 | `COOKIE_NAME`           | Session cookie (default `session`); the dev copies use another one |
 | `COOKIE_SECURE`         | `false` only for plain-HTTP local testing       |
 | `BIND`                  | Listen address (keep on 127.0.0.1)              |
+| `DEV_APP`               | `1`: the page links to "Organizer dev" (the dev servers) |

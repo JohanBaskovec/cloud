@@ -7,7 +7,6 @@ Wants=network-online.target
 ExecStart=/usr/local/bin/todo
 Environment=DATABASE_URL=sqlite:///var/lib/todo/todo.db
 Environment=ACCOUNTS_DATABASE_URL=sqlite:///var/lib/accounts/accounts.db
-Environment=COOKIE_DOMAIN=johanbaskovec.fr
 Environment=BIND=127.0.0.1:3000
 Environment=RUST_LOG=todo=info,common=info,tower_http=info
 Environment=NO_COLOR=1

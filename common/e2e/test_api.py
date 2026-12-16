@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as tmp:
         for app, port in PORTS.items():
             servers.append(subprocess.Popen([ROOT / f"target/debug/{app}"], env=os.environ | {
                 "DATABASE_URL": f"sqlite://{tmp}/{app}.db", "ACCOUNTS_DATABASE_URL": f"sqlite://{accounts_db}",
-                "BIND": f"127.0.0.1:{port}", "RUST_LOG": "warn"}))
+                "BIND": f"127.0.0.1:{port}", "RUST_LOG": "warn"} | ({"DEV_APP": "1"} if app == "notes" else {})))
             for _ in range(100):
                 try:
                     urllib.request.urlopen(f"http://localhost:{port}")
@@ -75,7 +75,11 @@ with tempfile.TemporaryDirectory() as tmp:
         # ---- Outside the API: the page that links to the app ----
         for app, port in PORTS.items():
             status, headers, page = request(port, "/")
-            assert status == 200 and "releases/latest/download/organizer.apk" in page, (app, status, page[:200])
+            if app == "notes":  # as a dev server: the link goes to Organizer dev
+                assert status == 200 and "releases/download/dev-build/organizer-dev.apk" in page, page
+                assert "releases/latest" not in page and "<h1>Organizer dev</h1>" in page, page
+            else:
+                assert status == 200 and page == (ROOT / "common/static/index.html").read_text(), (app, status, page[:200])
             csp = headers["Content-Security-Policy"] or ""
             assert "frame-ancestors 'none'" in csp and "'unsafe-inline'" not in csp and "wasm" not in csp, csp
             assert headers["X-Content-Type-Options"] == "nosniff"
@@ -86,7 +90,7 @@ with tempfile.TemporaryDirectory() as tmp:
             for gone in ("/app.js", "/e2ee.js", "/auth.js", "/argon2.wasm", "/index.html", "/manifest.webmanifest",
                          "/api/push/key", "/api/push/subscribe"):
                 assert request(port, gone)[0] in (404, 405), (app, gone)
-        step("each app serves the page linking to the Android app, with its security headers; the websites are gone")
+        step("each app serves the page linking to the Android app (Organizer dev on the dev servers), with its security headers; the websites are gone")
 
         # ---- An account, as the app makes it ----
         user = f"e2e-api-{secrets.token_hex(3)}"

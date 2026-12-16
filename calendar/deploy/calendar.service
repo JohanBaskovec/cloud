@@ -7,7 +7,6 @@ Wants=network-online.target
 ExecStart=/usr/local/bin/calendar
 Environment=DATABASE_URL=sqlite:///var/lib/calendar/calendar.db
 Environment=ACCOUNTS_DATABASE_URL=sqlite:///var/lib/accounts/accounts.db
-Environment=COOKIE_DOMAIN=johanbaskovec.fr
 Environment=BIND=127.0.0.1:3001
 Environment=RUST_LOG=calendar=info,common=info,tower_http=info
 Environment=NO_COLOR=1

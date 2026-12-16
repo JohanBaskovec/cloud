@@ -23,6 +23,10 @@ object PlainVault : Vault {
 val serverUrl: String? = System.getenv("TODO_URL")
 val calendarUrl: String? = System.getenv("CALENDAR_URL")
 val notesUrl: String? = System.getenv("NOTES_URL")
+/** The session cookie's name: e2e/test_android.py uses the dev one, which the dev nginx lets through. */
+val cookieName: String = System.getenv("COOKIE_NAME") ?: BuildConfig.COOKIE_NAME
+
+fun testApi(url: String, http: OkHttpClient = OkHttpClient()) = Api(url, http, cookieName)
 
 class TestApp : App() {
     companion object {
@@ -35,7 +39,7 @@ class TestApp : App() {
         if (offline) throw IOException("airplane mode") else chain.proceed(chain.request())
     }.build()
 
-    private fun api(url: String?) = Api(url ?: "http://localhost:1", http)
+    private fun api(url: String?) = testApi(url ?: "http://localhost:1", http)
     override val account by lazy { Account(api(serverUrl), SessionStore(this, PlainVault)) }
     override val repository by lazy { TodoRepository(LocalDb(this), api(serverUrl), account, onChange = ::todosChanged) }
     override val calendar by lazy { CalendarRepository(LocalDb(this, "calendar.db"), api(calendarUrl), account, onChange = ::eventsChanged) }

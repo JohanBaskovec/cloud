@@ -11,7 +11,7 @@ personal data, and don't put them in code comments, tests or commit messages.
 ## Branches
 
 Work on a branch, merge it into `dev`: GitHub tests it, and the dev servers
-(https://todo-dev.johanbaskovec.fr etc.) and the "Organizer dev" app update by
+(https://organizer-dev.johanbaskovec.fr) and the "Organizer dev" app update by
 themselves, see `deploy/dev/README.md`. `main` is what's live: merge `dev` into it only when
 the user says so, without a merge commit (`git push origin origin/dev:main`).
 Deploying it is a separate step that the user runs on the server, also only

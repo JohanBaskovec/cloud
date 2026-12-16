@@ -21,7 +21,7 @@ step() { echo "== $* ($SECONDS s)"; }
 
 step "Ubuntu packages"
 export DEBIAN_FRONTEND=noninteractive
-packages=(curl ca-certificates unzip sqlite3 python3)
+packages=(curl ca-certificates unzip sqlite3 python3 nginx)
 command -v cc >/dev/null || packages+=(build-essential)
 # Robolectric (the Android tests) needs Java 21 for Android 16.
 java_ok() { [ "$(javac -version 2>&1 | sed -nE 's/^javac ([0-9]+).*/\1/p')" -ge 21 ] 2>/dev/null; }

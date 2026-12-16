@@ -99,7 +99,12 @@ pub async fn security_headers(mut response: Response) -> Response {
 /// Outside `/api`: the page that links to the Android app (`landing::FILES`).
 /// Every other path, the websites' old ones included, is not found.
 pub async fn landing_page(uri: Uri) -> Response {
+    static DEV_PAGE: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     let name = uri.path().trim_start_matches('/');
+    let dev_page = DEV_PAGE.get_or_init(|| (std::env::var("DEV_APP").as_deref() == Ok("1")).then(crate::landing::dev_page));
+    if let (Some(page), "") = (dev_page, name) {
+        return static_file(crate::landing::FILES[0].1, page);
+    }
     crate::landing::FILES
         .iter()
         .find(|(n, _, _)| *n == name)

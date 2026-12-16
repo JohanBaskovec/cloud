@@ -7,10 +7,9 @@ Wants=network-online.target
 ExecStart=/opt/dev/bin/%i
 Environment=RUST_LOG=%i=info,common=info,tower_http=info
 Environment=NO_COLOR=1
-# Accounts of their own, and a cookie that doesn't clash with the live one
-# (both are on the parent domain).
+# Accounts of their own, and a cookie of their own: the dev nginx passes no
+# other (../nginx/conf.d/dev.conf).
 Environment=ACCOUNTS_DATABASE_URL=sqlite:///var/lib/dev/accounts/accounts.db
-Environment=COOKIE_DOMAIN=johanbaskovec.fr
 Environment=COOKIE_NAME=session_dev
 Environment=DATABASE_URL=sqlite:///var/lib/dev/%i/%i.db
 # The app's port (and nothing secret): /etc/dev/<app>.env

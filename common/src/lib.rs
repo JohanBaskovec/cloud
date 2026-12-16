@@ -22,6 +22,19 @@ pub mod landing {
         ("landing.js", JS, include_bytes!("../static/landing.js")),
         ("sw.js", JS, include_bytes!("../static/sw.js")),
     ];
+
+    /// The page of the dev servers (`DEV_APP=1`): its links go to "Organizer
+    /// dev", which GitHub publishes with each dev build, not to the real app.
+    pub fn dev_page() -> Vec<u8> {
+        let page = std::str::from_utf8(FILES[0].2).expect("index.html is UTF-8");
+        let dev = page
+            .replace("releases/latest/download/organizer.apk", "releases/download/dev-build/organizer-dev.apk")
+            .replace("releases/latest", "releases/tag/dev-build")
+            .replace("<title>Organizer</title>", "<title>Organizer dev</title>")
+            .replace("<h1>Organizer</h1>", "<h1>Organizer dev</h1>");
+        assert!(dev.contains("organizer-dev.apk") && dev.contains("Organizer dev</h1>"), "index.html changed: update dev_page");
+        dev.into_bytes()
+    }
 }
 
 /// Checks that `value` looks like data encrypted by the app (`E2ee.kt`)

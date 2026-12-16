@@ -1,0 +1,38 @@
+# Dev copy of organizer.johanbaskovec.fr, see deploy/dev/README.md. Behind the
+# dev password, except what "Organizer dev" uses: it can't enter the password.
+# The app's own login still protects the data; anyone can create an account,
+# as on the live servers.
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name organizer-dev.johanbaskovec.fr;
+    include snippets/tls-johanbaskovec.fr.conf;
+
+    location / {
+        proxy_pass http://127.0.0.1:3100;
+        include snippets/dev.conf;
+    }
+    location /api/ {
+        return 404;
+    }
+
+    location ~ ^/todo(/api/(?:logout|sync))$ {
+        proxy_pass http://127.0.0.1:3100$1;
+        include snippets/dev-api.conf;
+    }
+    location ~ ^/todo(/api/(?:prelogin|login|register|recover/start|recover/finish))$ {
+        limit_req zone=login burst=10 nodelay;
+        proxy_pass http://127.0.0.1:3100$1;
+        include snippets/dev-api.conf;
+    }
+    location ~ ^/calendar(/api/sync)$ {
+        proxy_pass http://127.0.0.1:3101$1;
+        include snippets/dev-api.conf;
+    }
+    location ~ ^/notes(/api/notes(?:/[^/]+)?)$ {
+        client_max_body_size 2m;
+        proxy_pass http://127.0.0.1:3102$1;
+        include snippets/dev-api.conf;
+    }
+}

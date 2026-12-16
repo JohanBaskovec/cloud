@@ -45,8 +45,7 @@ jobs:
           sudo env -i $CLEAN
           scripts/ci-run.sh python3 -I android/e2e/test_android.py
 
-  # "Organizer dev": made, then opened and used on an emulator. Not signed: the
-  # server does that, the key is only there.
+  # "Organizer dev": made, then opened and used on an emulator. Signed below.
   android-app:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -115,10 +114,6 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: android
-      - run: gunzip build.tar.gz && tar -rf build.tar organizer-dev.apk && gzip build.tar
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -128,3 +123,35 @@ jobs:
           echo "$GITHUB_SHA $(sha256sum build.tar.gz | cut -d' ' -f1)" >version.txt
           gh release upload dev-build build.tar.gz --clobber
           gh release upload dev-build version.txt --clobber # last: the server looks at this one
+
+  # "Organizer dev", signed with its own key, which only GitHub has (the secrets
+  # of the "dev-app" environment, for the dev branch only), as the real app is
+  # by android-release.yml. Only GitHub's own tools run here, none of the
+  # repository. organizer-dev.johanbaskovec.fr links to it.
+  sign-dev-app:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: dev-app
+    permissions:
+      contents: write # the dev-build release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android
+      - env:
+          KEYSTORE: ${{ secrets.DEV_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.DEV_KEYSTORE_PASSWORD }}
+        run: |
+          [ -n "$KEYSTORE" ] && [ -n "$KEYSTORE_PASSWORD" ] || { echo "::error::The dev-app environment has no DEV_KEYSTORE or DEV_KEYSTORE_PASSWORD"; exit 1; }
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          keystore=$RUNNER_TEMP/dev.keystore
+          trap 'rm -f "$keystore"' EXIT
+          base64 -d <<<"$KEYSTORE" >"$keystore"
+          mv organizer-dev.apk unsigned.apk
+          "$tools/apksigner" sign --ks "$keystore" --ks-pass env:KEYSTORE_PASSWORD --out organizer-dev.apk unsigned.apk
+          "$tools/apksigner" verify --print-certs organizer-dev.apk
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload dev-build organizer-dev.apk --clobber

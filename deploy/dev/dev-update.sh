@@ -4,56 +4,17 @@
 # (.github/workflows/dev.yml) as the release "dev-build":
 #   version.txt     "<commit> <SHA-256 of build.tar.gz>", uploaded last
 #   build.tar.gz    the programs
-# The server fetches it, so GitHub has no access to the server.
+# The server fetches it, so GitHub has no access to the server. "Organizer
+# dev", the Android app, is in the same release, signed by GitHub: the server
+# has nothing to do with it.
 set -euo pipefail
 
 BIN=/opt/dev/bin
 VERSIONS=/opt/dev/versions # what is installed, by project
 BUILDS=/opt/dev/builds     # the last 10 of each project, by commit: deploy-live uses them
-DOWNLOAD=/opt/dev/download # https://dev.johanbaskovec.fr/android/
-SIGNING=/etc/dev-signing   # the dev app's own key, readable by dev-signer only
-SDK=/opt/android-sdk/build-tools/37.0.0
 tmp=$(mktemp -d)
-work=$(mktemp -d)
-trap 'rm -rf "$tmp" "$work"' EXIT
+trap 'rm -rf "$tmp"' EXIT
 status=0
-
-# Signs "Organizer dev" and puts it on the download page. As dev-signer, so a
-# hostile file can't do more than misuse that user, and only under the dev
-# app's name: this key is worthless for the real app.
-publish_apk() { # unsigned.apk commit
-    local info version
-    as_signer() { setpriv --reuid dev-signer --regid dev-signer --clear-groups --no-new-privs --inh-caps=-all env -i PATH=/usr/bin:/bin HOME="$work" "$@"; }
-    chown dev-signer: "$work"
-    install -m 644 "$1" "$work/unsigned.apk"
-    info=$(as_signer "$SDK/aapt2" dump badging "$work/unsigned.apk" | head -n 1) || true
-    [[ $info =~ ^package:\ name=\'fr\.johanbaskovec\.organizer\.dev\'\ versionCode=\'[0-9]+\'\ versionName=\'([0-9A-Za-z.-]+)\' ]] ||
-        { echo "android: not the dev app: $info"; return 1; }
-    version=${BASH_REMATCH[1]}
-    as_signer "$SDK/apksigner" sign --ks "$SIGNING/dev.jks" --ks-pass "file:$SIGNING/password" \
-        --out "$work/signed.apk" "$work/unsigned.apk" || { echo "android: signing failed"; return 1; }
-    as_signer cat "$work/signed.apk" >"$DOWNLOAD/organizer-dev.apk.new" && mv "$DOWNLOAD/organizer-dev.apk.new" "$DOWNLOAD/organizer-dev.apk" ||
-        { echo "android: can't store the app"; return 1; }
-    cat >"$DOWNLOAD/index.html" <<HTML
-<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width">
-<title>Organizer dev</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { font: 1.1rem/1.5 system-ui, sans-serif; max-width: 32rem; margin: 2rem auto; padding: 0 1rem; }
-  .get { display: block; padding: 1rem; border-radius: .75rem; background: #c2410c; color: #fff; text-align: center; font-weight: 600; text-decoration: none; }
-</style>
-<h1>Organizer dev</h1>
-<p><a class="get" href="organizer-dev.apk" download="organizer-dev-${version##*.}.apk">Download version $version</a>
-<p>Built $(date '+%-d %B %Y, %H:%M') from <a href="https://github.com/JohanBaskovec/cloud/commit/$2">${2:0:7}</a>.
-<p>Installs next to the real app, or over an older dev version. It uses the dev
-sites: log in with an account made on <a href="https://todo-dev.johanbaskovec.fr/">todo-dev</a>.
-</html>
-HTML
-    echo "android: $version signed"
-}
 
 keep_build() { # repository commit programs...
     local dir=$BUILDS/$1 commit=$2
@@ -92,11 +53,6 @@ update() { # repository, apps...
             { echo "$repo: can't install $app"; return 1; }
         systemctl restart "dev@$app" || true # checked below
     done
-    if [ "$repo" = cloud ]; then
-        tar -xzf "$tmp/build.tar.gz" -C "$tmp/new" --no-same-owner --no-same-permissions -- organizer-dev.apk 2>/dev/null &&
-            [ ! -L "$tmp/new/organizer-dev.apk" ] && publish_apk "$tmp/new/organizer-dev.apk" "$commit" ||
-            { echo "android: the dev app wasn't updated"; status=1; }
-    fi
     # Also when an app doesn't start: trying the same build again won't help.
     echo "$version" >"$VERSIONS/$repo"
     echo "$repo: installed ${commit:0:7}"

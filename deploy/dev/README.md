@@ -7,9 +7,7 @@ except the API addresses "Organizer dev" uses.
 | Address | Repository | Port |
 |---------|------------|------|
 | https://dev.johanbaskovec.fr | personal_website_terminal | 3103 |
-| https://todo-dev.johanbaskovec.fr | cloud | 3100 |
-| https://calendar-dev.johanbaskovec.fr | cloud | 3101 |
-| https://notes-dev.johanbaskovec.fr | cloud | 3102 |
+| https://organizer-dev.johanbaskovec.fr | cloud: todo (and the page), /calendar/, /notes/ | 3100, 3101, 3102 |
 
 ## How a change gets there
 
@@ -32,13 +30,21 @@ on the server, see [../live/README.md](../live/README.md).
 
 The same build also makes an Android app with its own name, icon colour and
 data (`fr.johanbaskovec.organizer.dev`), which uses the dev servers and can be
-installed next to the real one. Download and install each version from
-https://dev.johanbaskovec.fr/android/, over the previous one.
+installed next to the real one. https://organizer-dev.johanbaskovec.fr links to
+the newest one; install it over the previous one.
 
-GitHub builds it unsigned. The server signs it (`dev-update`, as the user
-`dev-signer`) with a key made only for this, in `/etc/dev-signing/`: `dev.jks`
-and `password`, readable by root and `dev-signer`. The real app's key isn't
-involved. If the dev key is lost, make a new one and reinstall the dev app.
+It's made like the real app: GitHub builds it, tests it on an emulator, then
+signs it with a key that only GitHub has (job `sign-dev-app`, secrets
+`DEV_KEYSTORE` and `DEV_KEYSTORE_PASSWORD` of the `dev-app` environment, which
+only the `dev` branch may use), and puts it in the release `dev-build`. The
+real app's key isn't involved. If the dev key is lost, make a new one (as in
+android/README.md, "Releases") and reinstall the dev app.
+
+Set up once on GitHub: Settings > Environments > New environment `dev-app`,
+"Deployment branches and tags": selected branches, `dev` only (no reviewers:
+it runs by itself), and its two secrets: `DEV_KEYSTORE`, the key file as one
+line of base64 (`base64 -w0 <file>`), and `DEV_KEYSTORE_PASSWORD`. Without
+them, only that job fails: the dev servers are still updated.
 
 The app can't enter the dev sites' password, so nginx lets the few addresses it
 uses through without it (`../nginx/snippets/dev-api.conf`). Accounts are made in
@@ -66,5 +72,3 @@ Installed from this folder: `dev@.service`, `dev-update.service` and
 `dev-update.timer` in `/etc/systemd/system/`, `dev-update.sh` as
 `/usr/local/sbin/dev-update`, `env/` in `/etc/dev/`. nginx: see
 `../nginx/conf.d/dev.conf` for the password and its two files, which aren't in git.
-Signing needs the Android build tools in `/opt/android-sdk`, with `aapt2` and
-`apksigner` executable by everyone.

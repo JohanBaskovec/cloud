@@ -64,7 +64,8 @@ Needs JDK 21 and the Android SDK (in cloud sessions: `/opt/android-sdk`).
 "Organizer dev" is a second app, for trying changes: every push to `dev` that
 passes the tests makes a new version, numbered by itself, see
 [deploy/dev/README.md](../deploy/dev/README.md). To build it by hand:
-`./gradlew assembleDev -PdevBuild=1` (not signed).
+`./gradlew assembleDev -PdevBuild=1` (not signed; GitHub signs the published
+ones with the dev key).
 
 ## Releases
 
