@@ -52,7 +52,10 @@ event notes, repeat rules and reminder settings are encrypted on the phone
 (`android/.../data/E2ee.kt`) and stored as opaque `"v1.<base64url>"` blobs.
 What stays readable: event times (start, end, all-day), and the reminder times
 of todos and single events, which the server needed to notify the websites and
-which the app still sends (a later version could stop).
+which the app still sends (a later version could stop). The event times stay
+readable on purpose (a server will tell when its owner is busy), but the
+encrypted part has a copy of them, which the app uses: the server can't move
+an event unseen.
 
 - **Password:** Argon2id (64 MiB, 3 passes, per-user salt) on the phone, then
   HKDF into two keys: a *login key*, sent to the server (which stores an

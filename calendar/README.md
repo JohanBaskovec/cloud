@@ -32,6 +32,10 @@ alarms), which events are changed occurrences of which series (`series_id`),
 whether an event is deleted, edit times, counts and sizes. The title, notes,
 reminder setting, repeat rule and skipped dates are encrypted (context
 `calendar-event:<id>`). A series shows the server only its first occurrence.
+The encrypted part also has a copy of the times, all-day and `series_id`,
+which the app uses instead of the readable ones (events saved before by the
+website or an older app don't have it): the server can read the times, not
+change them unseen.
 
 ## API
 

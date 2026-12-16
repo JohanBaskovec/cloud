@@ -124,4 +124,17 @@ class CalendarRulesTest {
             stored(at("2027-07-01", 9), false), stored(at("2027-07-01", 10), false), updatedAt = 1)
         assertEquals(listOf("Web", null, emptyList<String>()), web.decrypted(key)!!.let { listOf(it.title, it.repeat, it.exdates) })
     }
+
+    @Test fun `the server can read the times, not change them`() {
+        val key = ByteArray(32) { it.toByte() }
+        val ev = timed("e1", at("2027-07-01", 9), at("2027-07-01", 10), reminder = 15).copy(title = "Dentist", seriesId = "s1", updatedAt = 5)
+        val wire = ev.encrypted(key)
+        assertEquals(listOf(ev.start, ev.end), listOf(wire.start, wire.end)) // readable, for the server
+        val moved = wire.copy(start = stored(at("2027-07-02", 9), false), end = stored(at("2027-07-02", 18), false), allDay = true, seriesId = null)
+        assertEquals("what the phone saved counts", ev, moved.decrypted(key))
+        // Saved by an older app or the website, without the copies: the readable times count.
+        val old = WireEvent("o", E2ee.encrypt(key, """{"title":"Old","notes":"","reminder":null}""", "calendar-event:o"), false,
+            stored(at("2027-07-01", 9), false), stored(at("2027-07-01", 10), false), seriesId = "s1", updatedAt = 1)
+        assertEquals(listOf(old.start, old.end, "s1"), old.decrypted(key)!!.let { listOf(it.start, it.end, it.seriesId) })
+    }
 }
