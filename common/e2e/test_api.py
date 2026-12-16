@@ -18,7 +18,9 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import uuid
 import urllib.error
 import urllib.request
 
@@ -244,6 +246,34 @@ with tempfile.TemporaryDirectory() as tmp:
         assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth})[0] == 401
         assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": newer_auth})[0] == 200
         step("a logged-in user changes the password with the current one; the other devices are logged out")
+
+        # ---- The calendar: a device syncing while others write misses nothing ----
+        def cal_sync(cursor, changes=()):
+            status, _, body = request(PORTS["calendar"], "/api/sync", {"cursor": cursor, "changes": list(changes)}, member_cookie)
+            assert status == 200, (status, body)
+            return json.loads(body)
+        written, stop = [], threading.Event()
+
+        def other_device():
+            while not stop.is_set():
+                event = {"id": str(uuid.uuid4()), "data": "v1." + b64(40), "all_day": True, "start": "2027-01-04",
+                         "end": "2027-01-05", "updated_at": 1}
+                cal_sync(0, [event])
+                written.append(event["id"])
+        others = [threading.Thread(target=other_device) for _ in range(3)]
+        for thread in others:
+            thread.start()
+        cursor, seen, until = 0, set(), time.time() + 4
+        while time.time() < until:
+            reply = cal_sync(cursor)
+            cursor, seen = reply["cursor"], seen | {e["id"] for e in reply["events"]}
+        stop.set()
+        for thread in others:
+            thread.join()
+        seen |= {e["id"] for e in cal_sync(cursor)["events"]}
+        missed = [i for i in written if i not in seen]
+        assert written and not missed, f"{len(missed)} of {len(written)} events missed"
+        step(f"calendar: a device syncing while others write gets every event ({len(written)} written)")
     finally:
         for server in servers:
             server.terminate()
