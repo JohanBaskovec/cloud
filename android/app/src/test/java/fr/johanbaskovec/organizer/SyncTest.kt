@@ -163,7 +163,7 @@ class SyncTest {
         val work = a.repo.addList("Boulot")
         a.repo.renameList(DEFAULT_LIST, "À faire")
         a.repo.addTodo("Réunion “équipe” 🚀", work)
-        val due = LocalDate.now().plusDays(1).toString()
+        val due = day.toString() // not LocalDate.now(): the phones change time zone below, and with it the date around midnight
         a.repo.editTodo(a.todo("Réunion “équipe” 🚀").id) { it.copy(due = due, dueTime = "08:05", reminder = 15) }
         a.repo.editTodo(a.todo("Crème fraîche 🧀").id) { it.copy(list = work) }
         a.repo.deleteList(a.repo.data.value.lists.single { it.name == "Courses" }.id)
@@ -285,7 +285,7 @@ class SyncTest {
         assertTrue(z.todo("Third").done)
         assertEquals(listOf("Crème fraîche 🧀", "Réunion “équipe” 🚀"), z.titles("Boulot"))
         val meeting = z.todo("Réunion “équipe” 🚀")
-        assertEquals(listOf(LocalDate.now().plusDays(1).toString(), "08:05", 15), listOf(meeting.due, meeting.dueTime, meeting.reminder))
+        assertEquals(listOf(day.toString(), "08:05", 15), listOf(meeting.due, meeting.dueTime, meeting.reminder))
 
         val dentist = z.event("Dentist 🦷 (moved)")
         assertEquals(listOf(at(day, 11).toInstant(), at(day, 11, 45).toInstant(), 15, "Bring the X-rays"),
