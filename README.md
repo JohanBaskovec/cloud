@@ -40,9 +40,10 @@ their own account with it, so their password and keys never pass through the
 administrator's phone. Only the very first account of a server needs no code:
 it becomes the administrator. To make someone else one, on the server:
 
-    sqlite3 /var/lib/accounts/accounts.db "UPDATE users SET is_admin = 1 WHERE username = '<name>'"
+    runuser -u webapps -- sqlite3 /var/lib/accounts/accounts.db "UPDATE users SET is_admin = 1 WHERE username = '<name>'"
 
-(`/var/lib/dev/accounts/accounts.db` for the dev servers.)
+(As the apps' user, so that any file SQLite creates stays theirs. For the dev
+servers: `webapps-dev` and `/var/lib/dev/accounts/accounts.db`.)
 
 ## End-to-end encryption
 
