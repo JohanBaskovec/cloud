@@ -89,19 +89,34 @@ with an older key that was on the server: going to 0.3 means uninstalling the
 app once (sync first: what wasn't sent yet would be lost; the rest comes back
 from the servers when logging in).
 
-Made once, on a computer with Java (`keytool`), then the files are deleted:
-
-    keytool -genkeypair -keystore organizer-release.p12 -storetype PKCS12 \
-        -alias organizer -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=Organizer"
-    base64 -w0 organizer-release.p12 >organizer-release.p12.txt    # macOS: base64 -i organizer-release.p12 -o organizer-release.p12.txt
-
-On GitHub: Settings > Environments > New environment `release`:
+Made once, then every copy but the password manager's is deleted. First, on
+GitHub: Settings > Environments > New environment `release`:
 
 - **Required reviewers:** the owner, with "Prevent self-review" off (the owner
   starts the release and approves it).
 - **Deployment branches and tags:** selected branches, `main` only.
-- **Environment secrets:** `ANDROID_KEYSTORE` (the text of
-  `organizer-release.p12.txt`) and `ANDROID_KEYSTORE_PASSWORD`.
+- **Environment secrets:** `ANDROID_KEYSTORE` (the key, as text) and
+  `ANDROID_KEYSTORE_PASSWORD`, added below.
+
+Then the key, on a computer with Java (`keytool`) and GitHub's `gh`, or on an
+Android phone in [Termux](https://termux.dev) (from F-Droid; the Play Store's
+is out of date), after `pkg install openjdk-17 gh`:
+
+    keytool -genkeypair -keystore organizer-release.p12 -storetype PKCS12 \
+        -alias organizer -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=Organizer"
+    base64 -w0 organizer-release.p12 >organizer-release.p12.txt    # macOS: base64 -i organizer-release.p12 -o organizer-release.p12.txt
+    gh auth login
+    gh secret set ANDROID_KEYSTORE --env release --repo JohanBaskovec/cloud <organizer-release.p12.txt
+    gh secret set ANDROID_KEYSTORE_PASSWORD --env release --repo JohanBaskovec/cloud    # asks for it
+
+`keytool` asks for the password. Keep the text of `organizer-release.p12.txt`
+and the password in a password manager (a secure note is enough: about 5 KB of
+text). In Termux, `termux-setup-storage` then
+`cp organizer-release.p12.txt ~/storage/downloads/` makes it reachable by other
+apps. Then delete every copy, and log `gh` out:
+
+    rm organizer-release.p12 organizer-release.p12.txt    # and ~/storage/downloads/organizer-release.p12.txt
+    gh auth logout
 
 If the key is lost, make a new one, then uninstall and reinstall the app.
 
