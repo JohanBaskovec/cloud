@@ -75,7 +75,8 @@ an event unseen.
   account when it logs in (stored hashed, forgotten after a year unused): with
   it, the account's own phones still log in, so nobody can lock its owner out;
   the recovery key works too. A new password or the recovery key forgets the
-  other devices' tokens.
+  other devices' tokens. Failed logins older than the hour are deleted as
+  attempts come, failed ones too, so they can't pile up.
 - **Registering** checks the invitation first: without one, the server
   doesn't say whether a name is taken.
 - **Data key:** a random AES-256-GCM key encrypts the data. The server stores

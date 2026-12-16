@@ -24,7 +24,10 @@
 //! the account has a token (`devices`) that lets it in whatever happens, so
 //! nobody can lock the owner out of their own phones.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicI64, Ordering},
+};
 
 use argon2::{
     Argon2,
@@ -87,6 +90,8 @@ const FAILED_LOGIN_WINDOW: i64 = 3600;
 const MAX_ACCOUNT_FAILURES: i64 = 20;
 /// A device's token is forgotten after this long without a login.
 const DEVICE_DAYS: i64 = 365;
+/// Failed logins that no longer count are deleted at most this often (seconds).
+const FORGET_FAILURES_EVERY: i64 = 60;
 
 /// Argon2 on the server takes ~20 MiB and some CPU each time: at most this
 /// many at once per app, so a flood of logins can't exhaust the machine.
@@ -574,6 +579,7 @@ macro_rules! tries_sql {
                  RETURNING failures"
             ),
             succeeded: concat!("UPDATE ", $table, " SET failures = failures - 1 WHERE ", $column, " = ? AND failures > 0"),
+            forget_one: concat!("DELETE FROM ", $table, " WHERE ", $column, " = ? AND failures = 0"),
             forget: concat!("DELETE FROM ", $table, " WHERE failures = 0 OR since <= unixepoch() - ?"),
         }
     };
@@ -582,6 +588,7 @@ macro_rules! tries_sql {
 struct TriesSql {
     count: &'static str,
     succeeded: &'static str,
+    forget_one: &'static str,
     forget: &'static str,
 }
 
@@ -610,6 +617,7 @@ async fn count_attempt(accounts: &Accounts, tries: Tries, key: &str) -> Result<(
         .bind(FAILED_LOGIN_WINDOW)
         .fetch_one(&accounts.0.db)
         .await?;
+    forget_old_failures(&accounts.0.db).await?;
     let (max, error) = tries.limit();
     if attempts > max {
         match tries {
@@ -626,7 +634,29 @@ async fn count_attempt(accounts: &Accounts, tries: Tries, key: &str) -> Result<(
 async fn attempt_succeeded(accounts: &Accounts, tries: Tries, key: &str) -> Result<(), AppError> {
     let sql = tries.sql();
     sqlx::query(sql.succeeded).bind(key).execute(&accounts.0.db).await?;
-    sqlx::query(sql.forget).bind(FAILED_LOGIN_WINDOW).execute(&accounts.0.db).await?;
+    sqlx::query(sql.forget_one).bind(key).execute(&accounts.0.db).await?;
+    Ok(())
+}
+
+/// Deletes the failed logins that no longer count (older than
+/// `FAILED_LOGIN_WINDOW`), of every address and account. Called with each
+/// attempt, failed ones too: a flood of wrong logins from many addresses, or
+/// for many names, can't fill the database while nobody logs in. It reads both
+/// tables whole, so it only does so every `FORGET_FAILURES_EVERY` seconds.
+async fn forget_old_failures(db: &SqlitePool) -> Result<(), AppError> {
+    static LAST: AtomicI64 = AtomicI64::new(0);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let last = LAST.load(Ordering::Relaxed);
+    if now - last < FORGET_FAILURES_EVERY || LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        return Ok(()); // done lately, or being done by another request
+    }
+    forget_failures_before_window(db).await
+}
+
+async fn forget_failures_before_window(db: &SqlitePool) -> Result<(), AppError> {
+    for tries in [Tries::Address, Tries::Account] {
+        sqlx::query(tries.sql().forget).bind(FAILED_LOGIN_WINDOW).execute(db).await?;
+    }
     Ok(())
 }
 

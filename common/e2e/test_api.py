@@ -219,6 +219,16 @@ with tempfile.TemporaryDirectory() as tmp:
         step("20 wrong logins for an account from new devices, from any addresses, block new devices for an hour;"
              " not the devices that logged into it, and unknown names alike")
 
+        # ---- Failed logins that no longer count don't pile up, even if nobody logs in ----
+        db("INSERT INTO login_failures (address, failures, since) VALUES ('198.51.100.200', 3, unixepoch() - 3601),"
+           " ('198.51.100.201', 3, unixepoch() - 60)")
+        db("INSERT INTO account_failures (username, failures, since) VALUES ('long-ago', 5, unixepoch() - 3601), ('lately', 5, unixepoch() - 60)")
+        # Through the notes' server, which hasn't seen a login yet: each server only cleans once a minute.
+        assert request(PORTS["notes"], "/api/login", {"username": "nobody-here", "auth_key": b64(32)}, address="198.51.100.202")[0] == 401
+        assert db("SELECT address FROM login_failures WHERE address LIKE '198.51.100.20_' ORDER BY 1") == [("198.51.100.201",), ("198.51.100.202",)]
+        assert db("SELECT username FROM account_failures WHERE username IN ('long-ago', 'lately')") == [("lately",)]
+        step("failed logins older than an hour are deleted by the next attempt, failed or not")
+
         # ---- Sessions are renewed by using them ----
         token_hash = hashlib.sha256(cookie.encode()).hexdigest()
 
