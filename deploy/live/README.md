@@ -16,6 +16,16 @@ passed GitHub's tests and were installed on the dev sites
 
 ## What it does
 
+0. **Origin:** GitHub publishes a signed proof for each program it builds
+   (`dev.yml`, "attest-build-provenance"). `deploy-live cloud` asks GitHub for
+   the proof of each program, by its sha256, and stops if it wasn't built by
+   `dev.yml` from this very commit: a program changed on this server since it
+   was downloaded has none. This trusts GitHub's answer over HTTPS; it doesn't
+   check the signature itself, so a root on this server could get around it by
+   changing `deploy-live` too, but not unnoticed by mistake. Builds made before
+   this check have no proof: put a newer commit live. Needs `python3`.
+   `personal_website_terminal` doesn't publish proofs yet, so `site` isn't
+   checked.
 1. **Trial:** each new program starts on a copy of the live data, without a
    network, so it can't send the reminders or e-mails in it. If one doesn't
    answer, it stops there: nothing was changed. The copy is deleted.
@@ -29,6 +39,13 @@ passed GitHub's tests and were installed on the dev sites
    was saved in those seconds is then lost. The same happens if it's interrupted.
 
 `/var/backups/live/<repository>/live` has the commit that is live and since when.
+
+## Checked from outside
+
+`.github/workflows/live-check.yml` checks every hour that the live sites serve
+exactly the pages and scripts of a commit of `main` (`scripts/check-live.py`).
+If not, the run fails and GitHub sends an e-mail: someone may have changed them
+on the server. Also by hand: Actions > Live sites check > Run workflow.
 
 Not included: changes to service files (`<app>/deploy/`) and nginx
 (`../nginx/`), to be copied by hand before, and the Android app.

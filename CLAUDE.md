@@ -21,8 +21,7 @@ Deploying it is a separate step on the server, also only when the user says so:
 - **Cloud sessions** (claude.ai/code): code, tests, debug builds. The
   environment is prepared by `scripts/cloud-setup.sh`. They can't and shouldn't
   reach the server: push, and let a session on the server deploy.
-- **On the server**: deploying, nginx, backups, and the signed Android release
-  (the signing key is only there). It's a small machine that also runs the live
+- **On the server**: deploying, nginx, backups. It's a small machine that also runs the live
   sites, so run one heavy thing at a time, with limits, and don't run the
   emulator, Gradle and a browser together:
 
@@ -53,5 +52,6 @@ proxy: `-Dhttps.proxyHost=... -Dhttps.proxyPort=...`.
   and existing data must stay readable.
 - The websites work offline and devices sync later, possibly with an old
   version: keep the APIs compatible with it.
-- For every APK given to a phone, raise `versionCode` in `android/app/build.gradle.kts`.
+- The Android app given to a phone is built and signed by GitHub, from `main`
+  (`android/README.md`, "Releases"), never on the server or elsewhere.
 - Commit messages: `App: what changes for the user`, then why, in plain words.

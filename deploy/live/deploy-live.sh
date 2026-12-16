@@ -133,6 +133,47 @@ for unit in "${units[@]}"; do
     [ -f "$build/${program[$unit]##*/}" ] || fail "the build has no ${program[$unit]##*/}"
     cmp -s "$build/${program[$unit]##*/}" "${program[$unit]}" || same=no
 done
+
+# Were these very programs built by GitHub, from this commit? GitHub publishes a
+# signed proof for each (dev.yml, "attest-build-provenance"), found by the
+# program's sha256. A program changed on this server since it was downloaded
+# has none. See README.md.
+built_by_github() { # program
+    local digest answer
+    digest=$(sha256sum "$1" | cut -d' ' -f1)
+    answer=$(curl -fsS -m 20 -H 'Accept: application/vnd.github+json' \
+        "https://api.github.com/repos/JohanBaskovec/$repo/attestations/sha256:$digest") || return 1
+    python3 -I -c '
+import base64, json, sys, urllib.request
+repo, commit, digest = sys.argv[1:]
+for attestation in json.loads(sys.stdin.read()).get("attestations", []):
+    bundle = attestation.get("bundle")
+    if not bundle and attestation.get("bundle_url"):
+        with urllib.request.urlopen(attestation["bundle_url"], timeout=20) as response:
+            bundle = json.load(response)
+    statement = json.loads(base64.b64decode(bundle["dsseEnvelope"]["payload"]))
+    if statement.get("predicateType") != "https://slsa.dev/provenance/v1":
+        continue
+    build = statement["predicate"]["buildDefinition"]
+    workflow = build["externalParameters"]["workflow"]
+    if (any(s["digest"].get("sha256") == digest for s in statement["subject"])
+            and workflow["repository"].lower() == f"https://github.com/johanbaskovec/{repo}".lower()
+            and workflow["path"] == ".github/workflows/dev.yml" and workflow["ref"] == "refs/heads/dev"
+            and any(d.get("digest", {}).get("gitCommit") == commit for d in build["resolvedDependencies"])):
+        sys.exit(0)
+sys.exit(1)' "$repo" "$commit" "$digest" <<<"$answer"
+}
+case $repo in
+cloud)
+    command -v python3 >/dev/null || fail "python3 is needed to read GitHub's proofs"
+    for unit in "${units[@]}"; do
+        built_by_github "$build/${program[$unit]##*/}" ||
+            fail "${program[$unit]##*/}: GitHub has no proof that it built this program from ${commit:0:7}. It may have been changed on this server, or GitHub can't be reached. Nothing was changed."
+    done
+    say "GitHub built these programs from ${commit:0:7}"
+    ;;
+*) echo "(the programs of $repo aren't checked: its dev.yml doesn't publish proofs yet)" ;;
+esac
 if [ $trying = no ] && [ $same = yes ]; then
     say "${commit:0:7} is already live"
     exit 0

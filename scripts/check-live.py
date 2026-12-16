@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Checks, from outside the server, that the live sites serve exactly the
+pages and scripts of a commit of the main branch: someone who took over the
+server could otherwise change them to read the data as it's decrypted.
+
+    scripts/check-live.py [--ref main] todo=https://todo.example calendar=... notes=...
+
+Run every hour by .github/workflows/live-check.yml. For each app it looks for a
+commit of the branch (the newest first) whose files are all what the site
+serves: those of <app>/static/ and common/static/, at their path, and
+index.html at "/". A file the site doesn't serve (404) is skipped: it can't run
+in the page. sw.js is compared without the version number the app puts in it.
+Exits with 1 if a site serves something that isn't in any commit.
+
+It only sees what the site shows to a stranger: a server that serves its own
+pages only to some visitors (one address, one cookie) isn't caught.
+"""
+
+import argparse
+import hashlib
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+
+def git(*args: str) -> bytes:
+    return subprocess.run(["git", *args], check=True, capture_output=True).stdout
+
+
+def blob_id(data: bytes) -> str:
+    """What git calls this content (`git hash-object`)."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def served_files(commit: str, app: str) -> dict[str, str]:
+    """URL path -> git blob, as the app built from this commit would serve them."""
+    files: dict[str, str] = {}
+    for folder in ("common/static", f"{app}/static"):  # the app's own files win
+        out = git("ls-tree", "-r", commit, "--", folder + "/").decode()
+        for line in out.splitlines():
+            meta, path = line.split("\t", 1)
+            files[path[len(folder) + 1:]] = meta.split()[2]
+    if "index.html" in files:
+        files[""] = files["index.html"]
+    return files
+
+
+class Site:
+    def __init__(self, base: str):
+        self.base = base.rstrip("/")
+        self.cache: dict[str, bytes | None] = {}
+
+    def get(self, path: str) -> bytes | None:
+        """The body, or None if the site doesn't serve it (404)."""
+        if path not in self.cache:
+            request = urllib.request.Request(f"{self.base}/{path}", headers={"User-Agent": "live-check", "Cache-Control": "no-cache"})
+            for attempt in range(3):
+                try:
+                    with urllib.request.urlopen(request, timeout=20) as response:
+                        self.cache[path] = response.read()
+                    break
+                except urllib.error.HTTPError as error:
+                    if error.code == 404:
+                        self.cache[path] = None
+                        break
+                    if attempt == 2:
+                        raise
+                except OSError:
+                    if attempt == 2:
+                        raise
+                time.sleep(5)
+        return self.cache[path]
+
+
+def same(path: str, served: bytes, blob: str, blobs: dict[str, bytes]) -> bool:
+    if blob_id(served) == blob:
+        return True
+    if path.rsplit("/", 1)[-1] != "sw.js":
+        return False
+    # The app replaces __VERSION__ with a hash of its files.
+    if blob not in blobs:
+        blobs[blob] = git("cat-file", "blob", blob)
+    parts = [re.escape(part) for part in blobs[blob].split(b"__VERSION__")]
+    return re.fullmatch(b"[0-9a-f]+".join(parts), served) is not None
+
+
+def check(app: str, site: Site, commits: list[str], blobs: dict[str, bytes]) -> bool:
+    newest_differences: list[str] | None = None
+    if site.get("") is None:
+        print(f"{app}: {site.base} has no page at /")
+        return False
+    for commit in commits:
+        files = served_files(commit, app)
+        if "" not in files:
+            continue  # from before this app
+        differences = []
+        for path, blob in sorted(files.items()):
+            served = site.get(path)
+            if served is not None and not same(path, served, blob, blobs):
+                differences.append(path or "/")
+        if not differences:
+            print(f"{app}: {site.base} serves the files of {commit[:7]}")
+            return True
+        if newest_differences is None:
+            newest_differences = differences
+    print(f"{app}: {site.base} SERVES FILES THAT AREN'T IN ANY COMMIT of the branch.")
+    print(f"  Different from the newest commit: {', '.join(newest_differences or [])}")
+    return False
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--ref", default="HEAD", help="branch whose commits are allowed (default: the checked-out one)")
+    parser.add_argument("sites", nargs="+", metavar="app=URL")
+    args = parser.parse_args()
+    commits = git("rev-list", args.ref).decode().split()
+    blobs: dict[str, bytes] = {}
+    ok = True
+    for pair in args.sites:
+        app, _, url = pair.partition("=")
+        try:
+            ok = check(app, Site(url), commits, blobs) and ok
+        except OSError as error:
+            print(f"{app}: {url} can't be reached ({error})")
+            ok = False
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

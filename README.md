@@ -72,6 +72,20 @@ the password; E2EE protects the stored data (database, backups, disk), not a
 compromised live server. The server also still sees usernames, event times,
 counts and sizes.
 
+Against a server taken over:
+
+- **The Android app** has its code on the phone and keeps it: the server can't
+  change it, and only GitHub can sign an update (`android/README.md`,
+  "Releases"). Both the app and the pages refuse Argon2 settings below
+  64 MiB and 3 passes from the server, so it can't get a login key that is quick
+  to guess the password from.
+- **The websites** can't be protected, but every hour GitHub checks from
+  outside that they serve exactly the files of a commit of `main`
+  (`scripts/check-live.py`); otherwise the run fails and GitHub sends an
+  e-mail. A server that changes the pages only for some visitors isn't caught.
+- **Going live** (`deploy-live`) only installs programs that GitHub has a
+  signed proof of having built from the commit of `main`.
+
 ## Build
 
     cargo build --release        # all apps; binaries in target/release/

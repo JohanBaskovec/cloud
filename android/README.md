@@ -49,29 +49,61 @@ side by side.
 
 ## Build
 
-Needs JDK 21 and the Android SDK (on this server in `/opt/android-sdk`).
+Needs JDK 21 and the Android SDK (in cloud sessions: `/opt/android-sdk`).
 
     cd android
     export ANDROID_HOME=/opt/android-sdk
-    ./gradlew assembleRelease     # app/build/outputs/apk/release/app-release.apk
+    ./gradlew assembleDebug       # a debug app (".debug"), next to the real one
     ./gradlew --stop              # the build daemons keep about 3 GB of memory
-
-For every APK given to a phone, raise `versionCode` (and `versionName`) in
-`app/build.gradle.kts`.
 
 "Organizer dev" is a second app, for trying changes: every push to `dev` that
 passes the tests makes a new version, numbered by itself, see
 [deploy/dev/README.md](../deploy/dev/README.md). To build it by hand:
 `./gradlew assembleDev -PdevBuild=1` (not signed).
 
-## Signing key
+## Releases
+
+The real app is built and signed by GitHub, never on the server or a
+computer: someone who took over the server can't make an app that the phone
+accepts as an update.
+
+1. Merge `dev` into `main` (it was tested on `dev`).
+2. On GitHub (also in its phone app): Actions > **Android release** > Run
+   workflow, on `main`. It builds the app, numbered by itself (`0.3`, `0.4`…),
+   then waits.
+3. Approve it ("Review deployments"). It signs the app and publishes it in the
+   repository's Releases as `organizer-<version>.apk`, with its sha256 and the
+   key's fingerprint.
+4. On the phone: download it from Releases and install it over the previous one.
+   Android itself refuses an update signed with another key.
+
+`.github/workflows/android-release.yml` signs in a separate job that runs none
+of the repository's code, only with the owner's approval and only on `main`.
+
+### The signing key
 
 Android only installs an update signed with the same key as the installed app.
-The key is **not** in this repository: `/root/android-signing/release.jks` and
-`signing.properties` (its password), readable by root only. Keep a copy
-somewhere else. If it's lost, the app must be uninstalled and installed again
-(everything comes back from the servers). Another place can be given with
-`-PsigningFile=/path/signing.properties`.
+The key is in the secrets of the GitHub environment `release`, nowhere else but
+a copy kept by the owner (in a password manager). The APKs up to 0.2 were signed
+with an older key that was on the server: going to 0.3 means uninstalling the
+app once (sync first: what wasn't sent yet would be lost; the rest comes back
+from the servers when logging in).
+
+Made once, on a computer with Java (`keytool`), then the files are deleted:
+
+    keytool -genkeypair -keystore organizer-release.p12 -storetype PKCS12 \
+        -alias organizer -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=Organizer"
+    base64 -w0 organizer-release.p12 >organizer-release.p12.txt    # macOS: base64 -i organizer-release.p12 -o organizer-release.p12.txt
+
+On GitHub: Settings > Environments > New environment `release`:
+
+- **Required reviewers:** the owner, with "Prevent self-review" off (the owner
+  starts the release and approves it).
+- **Deployment branches and tags:** selected branches, `main` only.
+- **Environment secrets:** `ANDROID_KEYSTORE` (the text of
+  `organizer-release.p12.txt`) and `ANDROID_KEYSTORE_PASSWORD`.
+
+If the key is lost, make a new one, then uninstall and reinstall the app.
 
 ## Tests
 

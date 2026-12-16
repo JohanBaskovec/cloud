@@ -1,0 +1,45 @@
+# Every hour, from outside the server: do the live sites serve exactly the
+# pages and scripts of a commit of main? If someone took over the server and
+# changed them, this run fails and GitHub sends an e-mail (and a notification
+# in its app). See scripts/check-live.py for what it can't see.
+name: Live sites check
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+  push: # a change to the check itself is tried right away
+    branches: [dev]
+    paths: [scripts/check-live.py, .github/workflows/live-check.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # all of main's history: the live commit can be an old one
+          persist-credentials: false
+      - run: >
+          scripts/ci-run.sh python3 -I scripts/check-live.py --ref origin/main
+          todo=https://todo.johanbaskovec.fr
+          calendar=https://calendar.johanbaskovec.fr
+          notes=https://notes.johanbaskovec.fr
+
+  # GitHub stops the hourly runs of a public repository after 60 days without
+  # a commit. Enabling the workflow again should count as activity (GitHub
+  # sends an e-mail before stopping them anyway).
+  keep-alive:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/live-check.yml/enable"

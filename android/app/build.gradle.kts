@@ -1,16 +1,7 @@
-import java.util.Properties
-
 plugins {
     alias(libs.plugins.android)
     alias(libs.plugins.compose)
     alias(libs.plugins.serialization)
-}
-
-// The signing key lives outside the repository (see README.md). Without it,
-// release builds are simply not signed.
-val signing = Properties().apply {
-    val file = file(providers.gradleProperty("signingFile").getOrElse("/root/android-signing/signing.properties"))
-    if (file.exists()) file.inputStream().use { load(it) }
 }
 
 android {
@@ -21,7 +12,7 @@ android {
         applicationId = "fr.johanbaskovec.organizer"
         minSdk = 26
         targetSdk = 36
-        // Raise both for every APK given to a phone: Android refuses older codes.
+        // Local builds only: releases get theirs from GitHub (releaseBuild, below).
         versionCode = 2
         versionName = "0.2"
         buildConfigField("String", "TODO_URL", "\"${providers.gradleProperty("todoUrl").getOrElse("https://todo.johanbaskovec.fr")}\"")
@@ -30,22 +21,12 @@ android {
         buildConfigField("String", "COOKIE_NAME", "\"session\"")
         manifestPlaceholders["label"] = "Organizer"
     }
-    signingConfigs {
-        create("release") {
-            signing.getProperty("storeFile")?.let {
-                storeFile = file(it)
-                storePassword = signing.getProperty("storePassword")
-                keyAlias = signing.getProperty("keyAlias")
-                keyPassword = signing.getProperty("storePassword")
-            }
-        }
-    }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            if (signing.containsKey("storeFile")) signingConfig = signingConfigs["release"]
+            // Not signed here: GitHub signs releases (.github/workflows/android-release.yml).
         }
         debug { applicationIdSuffix = ".debug" }
         // "Organizer dev": a separate app next to the real one, for the dev sites.
@@ -80,6 +61,16 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("dev")) 
     for (output in variant.outputs) {
         output.versionCode.set(build)
         output.versionName.set("${android.defaultConfig.versionName}-dev.$build")
+    }
+}
+
+// Every release is newer than the last one: GitHub gives its number (-PreleaseBuild).
+providers.gradleProperty("releaseBuild").orNull?.toInt()?.let { build ->
+    androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+        for (output in variant.outputs) {
+            output.versionCode.set(build)
+            output.versionName.set("0.$build")
+        }
     }
 }
 
