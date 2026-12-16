@@ -17,6 +17,7 @@ pages only to some visitors (one address, one cookie) isn't caught.
 """
 
 import argparse
+import difflib
 import hashlib
 import re
 import subprocess
@@ -88,7 +89,7 @@ def same(path: str, served: bytes, blob: str, blobs: dict[str, bytes]) -> bool:
 
 
 def check(app: str, site: Site, commits: list[str], blobs: dict[str, bytes]) -> bool:
-    newest_differences: list[str] | None = None
+    newest: tuple[dict[str, str], list[str]] | None = None
     if site.get("") is None:
         print(f"{app}: {site.base} has no page at /")
         return False
@@ -100,15 +101,34 @@ def check(app: str, site: Site, commits: list[str], blobs: dict[str, bytes]) -> 
         for path, blob in sorted(files.items()):
             served = site.get(path)
             if served is not None and not same(path, served, blob, blobs):
-                differences.append(path or "/")
+                differences.append(path)
         if not differences:
             print(f"{app}: {site.base} serves the files of {commit[:7]}")
             return True
-        if newest_differences is None:
-            newest_differences = differences
+        if newest is None:
+            newest = files, differences
     print(f"{app}: {site.base} SERVES FILES THAT AREN'T IN ANY COMMIT of the branch.")
-    print(f"  Different from the newest commit: {', '.join(newest_differences or [])}")
+    for path in newest[1] if newest else []:
+        explain(app, site, path, newest[0][path], commits, blobs)
     return False
+
+
+def explain(app: str, site: Site, path: str, blob: str, commits: list[str], blobs: dict[str, bytes]) -> None:
+    """Where this one file comes from, or how it differs from the newest commit."""
+    served = site.get(path) or b""
+    for commit in commits:
+        old = served_files(commit, app).get(path)
+        if old and same(path, served, old, blobs):
+            print(f"  /{path}: as in {commit[:7]}")
+            return
+    if blob not in blobs:
+        blobs[blob] = git("cat-file", "blob", blob)
+    diff = difflib.unified_diff(
+        blobs[blob].decode(errors="replace").splitlines(), served.decode(errors="replace").splitlines(),
+        f"{path} in the newest commit", f"{path} served", lineterm="", n=1)
+    print(f"  /{path}: in no commit")
+    for line in list(diff)[:40]:
+        print(f"    {line[:300]}")
 
 
 def main() -> int:
