@@ -6,8 +6,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -22,10 +22,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.johanbaskovec.organizer.R
 import fr.johanbaskovec.organizer.data.SyncState
 import fr.johanbaskovec.organizer.data.SyncStatus
+import fr.johanbaskovec.organizer.data.Texts
 import fr.johanbaskovec.organizer.data.Todos
 import java.time.Instant
 import java.time.ZoneId
@@ -52,7 +55,7 @@ fun MainScreen(model: MainViewModel, todos: Todos, username: String, allowNotifi
                     NavigationBarItem(
                         tab == t, { model.openTab(t) },
                         icon = { Icon(painterResource(t.icon), null) },
-                        label = { Text(t.label) },
+                        label = { Text(stringResource(t.label)) },
                     )
                 }
             }
@@ -71,10 +74,10 @@ fun MainScreen(model: MainViewModel, todos: Todos, username: String, allowNotifi
     if (confirmLogout) {
         AlertDialog(
             onDismissRequest = { confirmLogout = false },
-            title = { Text("Log out?") },
-            text = { Text("${status.pending} change(s) haven't reached the server yet and will be lost.") },
-            confirmButton = { TextButton({ confirmLogout = false; model.logout() }) { Text("Log out") } },
-            dismissButton = { TextButton({ confirmLogout = false }) { Text("Cancel") } },
+            title = { Text(stringResource(R.string.log_out_question)) },
+            text = { Text(pluralStringResource(R.plurals.unsent_changes_lost, status.pending, status.pending)) },
+            confirmButton = { TextButton({ confirmLogout = false; model.logout() }) { Text(stringResource(R.string.log_out)) } },
+            dismissButton = { TextButton({ confirmLogout = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }
@@ -94,25 +97,25 @@ fun AccountMenuItems(account: AccountActions, close: () -> Unit) {
     HorizontalDivider()
     DropdownMenuItem({
         Column {
-            Text("Sync now")
+            Text(stringResource(R.string.sync_now))
             Text(account.status.long(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }, { close(); account.onSync() })
-    DropdownMenuItem({ Text("Log out ${account.username}") }, { close(); account.onLogout() })
+    DropdownMenuItem({ Text(stringResource(R.string.log_out_user, account.username)) }, { close(); account.onLogout() })
 }
 
 /** For the top bar: only when something's wrong. */
 fun SyncStatus.short() = when (state) {
-    SyncState.OFFLINE -> if (pending > 0) "Offline · $pending to sync" else "Offline"
-    SyncState.ERROR -> "Sync error"
+    SyncState.OFFLINE -> if (pending > 0) Texts.plural(R.plurals.offline_to_sync, pending, pending) else Texts.get(R.string.offline)
+    SyncState.ERROR -> Texts.get(R.string.sync_error)
     else -> ""
 }
 
 fun SyncStatus.long(): String = when {
-    state == SyncState.ERROR -> "Sync failed: $error"
-    state == SyncState.OFFLINE -> "Offline: changes are saved on this phone."
-    lastSync != null -> "Last synced ${clock(lastSync)}"
-    else -> "Not synced yet"
+    state == SyncState.ERROR -> Texts.get(R.string.sync_failed, error)
+    state == SyncState.OFFLINE -> Texts.get(R.string.offline_saved)
+    lastSync != null -> Texts.get(R.string.last_synced, clock(lastSync))
+    else -> Texts.get(R.string.not_synced)
 }
 
 private fun clock(at: Instant) = at.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))

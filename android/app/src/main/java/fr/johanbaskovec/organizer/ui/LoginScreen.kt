@@ -1,17 +1,24 @@
 package fr.johanbaskovec.organizer.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -19,65 +26,171 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import fr.johanbaskovec.organizer.BuildConfig
+import fr.johanbaskovec.organizer.R
+import kotlinx.coroutines.launch
 
+/** Before the account is open: log in, create an account, or reset a forgotten password. */
 @Composable
 fun LoginScreen(model: MainViewModel) {
     val state by model.login.collectAsStateWithLifecycle()
     val notice by model.account.loggedOutNotice.collectAsStateWithLifecycle()
-    LoginForm(state, notice, model::login)
+    if (state.screen != AuthScreen.LOGIN) BackHandler { model.showAuth(AuthScreen.LOGIN) }
+    when (state.screen) {
+        AuthScreen.LOGIN -> LoginForm(state, notice, model::login, model::showAuth)
+        AuthScreen.REGISTER -> RegisterForm(state, model::register) { model.showAuth(AuthScreen.LOGIN) }
+        AuthScreen.RECOVER -> RecoverForm(state, model::recover) { model.showAuth(AuthScreen.LOGIN) }
+    }
 }
 
 @Composable
-fun LoginForm(state: LoginState, notice: String, onLogin: (String, String) -> Unit) {
-    var username by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") } // not saved: it must not be written anywhere
-    val browser = LocalUriHandler.current
-    val submit = { onLogin(username, password) }
-
+private fun AuthPage(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp, androidx.compose.ui.Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
     ) {
-        Text("Organizer", style = MaterialTheme.typography.headlineLarge)
-        Text(
-            "Log in with the same account as on the websites.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        OutlinedTextField(
-            username, { username = it }, Modifier.fillMaxWidth().semantics { contentType = ContentType.Username },
-            label = { Text("Username") }, singleLine = true, enabled = !state.busy,
-            keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Next),
-        )
-        OutlinedTextField(
-            password, { password = it }, Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
-            label = { Text("Password") }, singleLine = true, enabled = !state.busy,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = { submit() }),
-        )
-        val message = state.error.ifEmpty { notice }
-        if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error)
+        Text(title, style = MaterialTheme.typography.headlineLarge)
+        content()
+    }
+}
+
+@Composable
+private fun Hint(text: String) =
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+private fun UsernameField(value: String, onChange: (String) -> Unit, enabled: Boolean) = OutlinedTextField(
+    value, onChange, Modifier.fillMaxWidth().semantics { contentType = ContentType.Username },
+    label = { Text(stringResource(R.string.username)) }, singleLine = true, enabled = enabled,
+    keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Next),
+)
+
+@Composable
+private fun PasswordField(
+    value: String, onChange: (String) -> Unit, label: String, enabled: Boolean, new: Boolean, onDone: () -> Unit,
+) = OutlinedTextField(
+    value, onChange,
+    Modifier.fillMaxWidth().semantics { contentType = if (new) ContentType.NewPassword else ContentType.Password },
+    label = { Text(label) }, singleLine = true, enabled = enabled,
+    visualTransformation = PasswordVisualTransformation(),
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+    keyboardActions = KeyboardActions(onGo = { onDone() }),
+)
+
+@Composable
+private fun Error(text: String) {
+    if (text.isNotEmpty()) Text(text, color = MaterialTheme.colorScheme.error)
+}
+
+@Composable
+fun LoginForm(state: LoginState, notice: String, onLogin: (String, String) -> Unit, onShow: (AuthScreen) -> Unit = {}) {
+    var username by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") } // not saved: it must not be written anywhere
+    val submit = { onLogin(username, password) }
+    AuthPage(stringResource(R.string.app_name)) {
+        UsernameField(username, { username = it }, !state.busy)
+        PasswordField(password, { password = it }, stringResource(R.string.password), !state.busy, new = false, submit)
+        Error(state.error.ifEmpty { notice })
         Button(submit, Modifier.fillMaxWidth(), enabled = !state.busy) {
-            Text(if (state.busy) "Logging in…" else "Log in")
+            Text(stringResource(if (state.busy) R.string.logging_in else R.string.log_in))
         }
-        Text(
-            "Your data is end-to-end encrypted: only your devices can read it. Your password never leaves this phone.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Hint(stringResource(R.string.e2ee_hint))
+        OutlinedButton({ onShow(AuthScreen.REGISTER) }, Modifier.fillMaxWidth(), enabled = !state.busy) {
+            Text(stringResource(R.string.create_account))
+        }
+        TextButton({ onShow(AuthScreen.RECOVER) }, enabled = !state.busy) { Text(stringResource(R.string.forgot_password)) }
+    }
+}
+
+@Composable
+fun RegisterForm(state: LoginState, onRegister: (String, String) -> Unit, onBack: () -> Unit) {
+    var username by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    val submit = { onRegister(username, password) }
+    AuthPage(stringResource(R.string.create_account)) {
+        UsernameField(username, { username = it }, !state.busy)
+        Hint(stringResource(R.string.username_rules))
+        PasswordField(password, { password = it }, stringResource(R.string.password), !state.busy, new = true, submit)
+        Hint(stringResource(R.string.password_rules))
+        Error(state.error)
+        Button(submit, Modifier.fillMaxWidth(), enabled = !state.busy) {
+            Text(stringResource(if (state.busy) R.string.creating_account else R.string.create_account))
+        }
+        Hint(stringResource(R.string.e2ee_hint))
+        TextButton(onBack, enabled = !state.busy) { Text(stringResource(R.string.have_account)) }
+    }
+}
+
+@Composable
+fun RecoverForm(state: LoginState, onRecover: (String, String, String) -> Unit, onBack: () -> Unit) {
+    var username by rememberSaveable { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    val submit = { onRecover(username, key, password) }
+    AuthPage(stringResource(R.string.reset_password)) {
+        Hint(stringResource(R.string.recovery_key_where))
+        UsernameField(username, { username = it }, !state.busy)
+        OutlinedTextField(
+            key, { key = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.recovery_key)) },
+            singleLine = true, enabled = !state.busy,
+            keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Next),
         )
-        TextButton({ browser.openUri(BuildConfig.TODO_URL) }) { Text("Create an account or reset your password on the website") }
+        PasswordField(password, { password = it }, stringResource(R.string.new_password), !state.busy, new = true, submit)
+        Hint(stringResource(R.string.password_rules))
+        Error(state.error)
+        Button(submit, Modifier.fillMaxWidth(), enabled = !state.busy) {
+            Text(stringResource(if (state.busy) R.string.resetting else R.string.set_new_password))
+        }
+        Hint(stringResource(R.string.recover_logs_out))
+        TextButton(onBack, enabled = !state.busy) { Text(stringResource(R.string.back)) }
+    }
+}
+
+/** Right after creating the account, once: the only way back in after a forgotten password. */
+@Composable
+fun RecoveryKeyScreen(key: String, onSaved: () -> Unit) {
+    var saved by rememberSaveable { mutableStateOf(false) }
+    var copied by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    BackHandler {} // it won't be shown again: leaving is only by "Continue"
+    AuthPage(stringResource(R.string.your_recovery_key)) {
+        Text(stringResource(R.string.recovery_key_explained))
+        SelectionContainer {
+            Text(key, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Monospace)
+        }
+        OutlinedButton({
+            scope.launch {
+                clipboard.setClipEntry(ClipEntry(android.content.ClipData.newPlainText("", key)))
+                copied = true
+            }
+        }) { Text(stringResource(if (copied) R.string.copied else R.string.copy)) }
+        Hint(stringResource(R.string.recovery_key_store))
+        Row(
+            Modifier.fillMaxWidth().toggleable(saved, role = Role.Checkbox) { saved = it },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(saved, null)
+            Text(stringResource(R.string.recovery_key_saved))
+        }
+        Button(onSaved, Modifier.fillMaxWidth(), enabled = saved) { Text(stringResource(R.string.continue_)) }
     }
 }

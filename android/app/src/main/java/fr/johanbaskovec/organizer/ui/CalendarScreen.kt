@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.johanbaskovec.organizer.R
 import fr.johanbaskovec.organizer.data.CalendarEvent
 import fr.johanbaskovec.organizer.data.Draft
+import fr.johanbaskovec.organizer.data.Texts
 import fr.johanbaskovec.organizer.data.deleteAll
 import fr.johanbaskovec.organizer.data.deleteFollowing
 import fr.johanbaskovec.organizer.data.deleteThis
@@ -68,7 +70,6 @@ import fr.johanbaskovec.organizer.data.on
 import fr.johanbaskovec.organizer.data.range
 import fr.johanbaskovec.organizer.data.sameRule
 import fr.johanbaskovec.organizer.data.timeName
-import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -77,6 +78,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 /** "This event", "This and following events", "All events". */
 enum class Scope { ONE, FOLLOWING, ALL }
@@ -120,20 +122,20 @@ fun CalendarScreen(model: MainViewModel, account: AccountActions, allowNotificat
                 },
                 navigationIcon = {
                     Row {
-                        IconButton({ shift(-1) }) { Icon(painterResource(R.drawable.ic_prev), "Previous month") }
-                        IconButton({ shift(1) }) { Icon(painterResource(R.drawable.ic_next), "Next month") }
+                        IconButton({ shift(-1) }) { Icon(painterResource(R.drawable.ic_prev), stringResource(R.string.previous_month)) }
+                        IconButton({ shift(1) }) { Icon(painterResource(R.drawable.ic_next), stringResource(R.string.next_month)) }
                     }
                 },
                 actions = {
                     Text(account.status.short(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton({ model.day.value = LocalDate.now() }) { Text("Today") }
+                    TextButton({ model.day.value = LocalDate.now() }) { Text(stringResource(R.string.today)) }
                     CalendarMenu(account, view, model::setCalendarView)
                 },
             )
         },
         floatingActionButton = {
             FloatingActionButton({ error = ""; editing = "new@" + defaultStart(day).toLocalDateTime() }) {
-                Icon(painterResource(R.drawable.ic_add), "New event")
+                Icon(painterResource(R.drawable.ic_add), stringResource(R.string.new_event))
             }
         },
     ) { padding ->
@@ -177,9 +179,9 @@ fun CalendarScreen(model: MainViewModel, account: AccountActions, allowNotificat
                     if (event == null) return@save saved(listOf(fromDraft(CalendarEvent(newEventId()), draft, zone)))
                     if (event.occurrence == null) return@save saved(listOf(fromDraft(event, draft, zone)))
                     val (series, overrides) = model.calendar.seriesOf(event)
-                        ?: return@save run { error = "This event was deleted on another device." }
+                        ?: return@save run { error = Texts.get(R.string.event_deleted_elsewhere) }
                     // A different rule can't apply to just one event.
-                    question = ScopeQuestion("Change repeating event", sameRule(draft.repeat, series.repeat)) { scope ->
+                    question = ScopeQuestion(Texts.get(R.string.change_repeating_event), sameRule(draft.repeat, series.repeat)) { scope ->
                         saved(when (scope) {
                             Scope.ONE -> editThis(series, event, draft, zone)
                             Scope.FOLLOWING -> editFollowing(series, event, draft, overrides, zone)
@@ -191,8 +193,8 @@ fun CalendarScreen(model: MainViewModel, account: AccountActions, allowNotificat
                     if (event == null) return@del
                     if (event.occurrence == null) return@del run { confirmDelete = event }
                     val (series, overrides) = model.calendar.seriesOf(event)
-                        ?: return@del run { error = "This event was deleted on another device." }
-                    question = ScopeQuestion("Delete repeating event", true) { scope ->
+                        ?: return@del run { error = Texts.get(R.string.event_deleted_elsewhere) }
+                    question = ScopeQuestion(Texts.get(R.string.delete_repeating_event), true) { scope ->
                         model.saveEvents(when (scope) {
                             Scope.ONE -> deleteThis(series, event)
                             Scope.FOLLOWING -> deleteFollowing(series, event, overrides, zone)
@@ -211,25 +213,25 @@ fun CalendarScreen(model: MainViewModel, account: AccountActions, allowNotificat
             title = { Text(q.title) },
             text = {
                 Column {
-                    if (q.one) TextButton({ question = null; q.answer(Scope.ONE) }) { Text("This event") }
-                    TextButton({ question = null; q.answer(Scope.FOLLOWING) }) { Text("This and following events") }
-                    TextButton({ question = null; q.answer(Scope.ALL) }) { Text("All events") }
+                    if (q.one) TextButton({ question = null; q.answer(Scope.ONE) }) { Text(stringResource(R.string.this_event)) }
+                    TextButton({ question = null; q.answer(Scope.FOLLOWING) }) { Text(stringResource(R.string.this_and_following)) }
+                    TextButton({ question = null; q.answer(Scope.ALL) }) { Text(stringResource(R.string.all_events)) }
                 }
             },
             confirmButton = {},
-            dismissButton = { TextButton({ question = null }) { Text("Cancel") } },
+            dismissButton = { TextButton({ question = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
     confirmDelete?.let { ev ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
-            title = { Text("Delete “${ev.title.take(60)}”?") },
+            title = { Text(stringResource(R.string.delete_list_question, ev.title.take(60))) },
             confirmButton = {
                 TextButton({ confirmDelete = null; editing = null; model.deleteEvent(ev.id) }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
                 }
             },
-            dismissButton = { TextButton({ confirmDelete = null }) { Text("Cancel") } },
+            dismissButton = { TextButton({ confirmDelete = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }
@@ -244,10 +246,10 @@ private fun defaultStart(day: LocalDate): ZonedDateTime {
 private fun CalendarMenu(account: AccountActions, view: CalendarView, onView: (CalendarView) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton({ open = true }) { Icon(painterResource(R.drawable.ic_more), "Menu") }
+        IconButton({ open = true }) { Icon(painterResource(R.drawable.ic_more), stringResource(R.string.menu)) }
         DropdownMenu(open, { open = false }) {
             DropdownMenuItem(
-                { Text(if (view == CalendarView.MONTH) "Show as a list" else "Show the month") },
+                { Text(stringResource(if (view == CalendarView.MONTH) R.string.show_as_list else R.string.show_month)) },
                 { open = false; onView(if (view == CalendarView.MONTH) CalendarView.AGENDA else CalendarView.MONTH) },
             )
             AccountMenuItems(account) { open = false }
@@ -259,8 +261,8 @@ private fun CalendarMenu(account: AccountActions, view: CalendarView, onView: (C
 private fun NotificationsBanner(allow: () -> Unit) {
     Surface(Modifier.padding(16.dp, 8.dp), color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
         Row(Modifier.padding(16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Your reminders can't be shown: notifications are off.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            TextButton(allow) { Text("Allow") }
+            Text(stringResource(R.string.notifications_off), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            TextButton(allow) { Text(stringResource(R.string.allow)) }
         }
     }
 }
@@ -312,7 +314,7 @@ private fun MonthView(
 @Composable
 private fun DayCell(date: LocalDate, events: List<CalendarEvent>, selected: Boolean, today: Boolean, inMonth: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val label = date.format(DateTimeFormatter.ofPattern("EEEE d MMMM")) + if (events.isEmpty()) "" else ", ${events.size} event${if (events.size > 1) "s" else ""}"
+    val label = date.format(DateTimeFormatter.ofPattern("EEEE d MMMM")) + if (events.isEmpty()) "" else ", " + Texts.plural(R.plurals.events_count, events.size, events.size)
     Column(
         modifier.height(56.dp).clip(MaterialTheme.shapes.small)
             .background(if (selected) colors.primaryContainer else colors.surface)
@@ -352,7 +354,7 @@ private fun DayList(day: LocalDate, events: List<CalendarEvent>, today: LocalDat
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
         item { DayHeader(day, today) }
         if (events.isEmpty()) {
-            item { Text("No events.", Modifier.padding(16.dp, 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Text(stringResource(R.string.no_events), Modifier.padding(16.dp, 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         items(events, key = { it.id + (it.occurrence ?: "") }) { EventRow(it, day, zone, onOpen) }
     }
@@ -361,9 +363,9 @@ private fun DayList(day: LocalDate, events: List<CalendarEvent>, today: LocalDat
 @Composable
 private fun DayHeader(day: LocalDate, today: LocalDate) {
     val relative = when (ChronoUnit.DAYS.between(today, day)) {
-        0L -> "Today"
-        1L -> "Tomorrow"
-        -1L -> "Yesterday"
+        0L -> stringResource(R.string.today)
+        1L -> stringResource(R.string.tomorrow)
+        -1L -> stringResource(R.string.yesterday)
         else -> null
     }
     val date = day.format(DateTimeFormatter.ofPattern(if (day.year == today.year) "EEEE d MMMM" else "EEEE d MMMM yyyy"))
@@ -383,14 +385,14 @@ private fun EventRow(ev: CalendarEvent, day: LocalDate, zone: ZoneId, onOpen: (C
     val starts = r.start.toLocalDate() == day
     val ends = r.end.toLocalDate() == day
     val time = when {
-        ev.allDay -> "All day"
+        ev.allDay -> stringResource(R.string.all_day)
         starts && ends -> "${timeName(r.start.toLocalTime())} – ${timeName(r.end.toLocalTime())}"
         starts -> "${timeName(r.start.toLocalTime())} →"
         ends -> "→ ${timeName(r.end.toLocalTime())}"
-        else -> "All day"
+        else -> stringResource(R.string.all_day)
     }
     Row(
-        Modifier.fillMaxWidth().clickable(onClickLabel = "Edit") { onOpen(ev) }.padding(16.dp, 10.dp),
+        Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.edit)) { onOpen(ev) }.padding(16.dp, 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.width(4.dp).height(36.dp).clip(MaterialTheme.shapes.extraSmall).background(if (ev.allDay) colors.primary else colors.primaryContainer))
@@ -398,8 +400,8 @@ private fun EventRow(ev: CalendarEvent, day: LocalDate, zone: ZoneId, onOpen: (C
             Text(ev.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(time, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
-        if (ev.isSeries) Icon(painterResource(R.drawable.ic_repeat), "Repeats", Modifier.size(16.dp), tint = colors.outline)
-        if (ev.reminder != null) Icon(painterResource(R.drawable.ic_bell), "Reminder set", Modifier.size(16.dp), tint = colors.outline)
+        if (ev.isSeries) Icon(painterResource(R.drawable.ic_repeat), stringResource(R.string.repeats), Modifier.size(16.dp), tint = colors.outline)
+        if (ev.reminder != null) Icon(painterResource(R.drawable.ic_bell), stringResource(R.string.reminder_set), Modifier.size(16.dp), tint = colors.outline)
     }
     HorizontalDivider(Modifier.padding(start = 32.dp), color = colors.outlineVariant)
 }
@@ -416,7 +418,7 @@ private fun Agenda(events: List<CalendarEvent>, from: LocalDate, today: LocalDat
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
         if (days.isEmpty()) {
-            item { Text("Nothing in the next three months.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Text(stringResource(R.string.nothing_three_months), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         for ((day, list) in days) {
             item(key = day.toString()) { DayHeader(day, today) }

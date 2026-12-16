@@ -16,6 +16,7 @@ import fr.johanbaskovec.organizer.R
 import fr.johanbaskovec.organizer.data.CalendarEvent
 import fr.johanbaskovec.organizer.data.CalendarRepository
 import fr.johanbaskovec.organizer.data.LocalDb
+import fr.johanbaskovec.organizer.data.Texts
 import fr.johanbaskovec.organizer.data.Todo
 import fr.johanbaskovec.organizer.data.TodoRepository
 import fr.johanbaskovec.organizer.data.dayName
@@ -25,11 +26,11 @@ import fr.johanbaskovec.organizer.data.range
 import fr.johanbaskovec.organizer.data.reminderAt
 import fr.johanbaskovec.organizer.data.timeName
 import fr.johanbaskovec.organizer.ui.MainActivity
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Reminders, entirely on the phone (no server needed). One alarm is set, for
@@ -42,11 +43,11 @@ class Reminders(private val context: Context) {
     private val lock = Mutex()
 
     init {
-        val channel = NotificationChannel(CHANNEL, "Reminders", NotificationManager.IMPORTANCE_HIGH)
-        channel.description = "When a todo is due, or an event starts"
+        val channel = NotificationChannel(CHANNEL, Texts.get(R.string.channel_reminders), NotificationManager.IMPORTANCE_HIGH)
+        channel.description = Texts.get(R.string.channel_reminders_description)
         notifications.createNotificationChannel(channel)
         notifications.createNotificationChannel(
-            NotificationChannel(CHANNEL_ACCOUNT, "Account", NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(CHANNEL_ACCOUNT, Texts.get(R.string.channel_account), NotificationManager.IMPORTANCE_DEFAULT)
         )
     }
 
@@ -141,7 +142,7 @@ class Reminders(private val context: Context) {
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setContentIntent(openApp(Intent.ACTION_VIEW, uri(todo.list)))
-                .addAction(0, "Done", done),
+                .addAction(0, Texts.get(R.string.done), done),
         )
     }
 
@@ -164,8 +165,8 @@ class Reminders(private val context: Context) {
     fun showLoggedOut() = notify(
         null, ID_LOGGED_OUT,
         NotificationCompat.Builder(context, CHANNEL_ACCOUNT)
-            .setContentTitle("You've been logged out")
-            .setContentText("Log in again to get your reminders.")
+            .setContentTitle(Texts.get(R.string.logged_out_title))
+            .setContentText(Texts.get(R.string.logged_out_text))
             .setContentIntent(openApp(Intent.ACTION_MAIN, null)),
     )
 

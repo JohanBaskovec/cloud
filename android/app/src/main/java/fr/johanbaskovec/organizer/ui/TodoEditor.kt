@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import fr.johanbaskovec.organizer.R
@@ -52,6 +53,7 @@ import fr.johanbaskovec.organizer.data.dayName
 import fr.johanbaskovec.organizer.data.dueClock
 import fr.johanbaskovec.organizer.data.dueDay
 import fr.johanbaskovec.organizer.data.hhmm
+import fr.johanbaskovec.organizer.data.reminderName
 import fr.johanbaskovec.organizer.data.timeName
 import java.time.Instant
 import java.time.LocalDate
@@ -71,8 +73,8 @@ fun TodoEditor(todo: Todo, lists: List<TodoList>, onClose: () -> Unit, onDelete:
 fun TodoForm(todo: Todo, lists: List<TodoList>, onDelete: () -> Unit, onSave: (Todo) -> Unit) {
     if (todo.unreadable) {
         Column(Modifier.padding(24.dp), Arrangement.spacedBy(12.dp)) {
-            Text("This todo can't be decrypted, so it can't be changed. You can delete it.")
-            TextButton(onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            Text(stringResource(R.string.todo_unreadable))
+            TextButton(onDelete) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
         }
         return
     }
@@ -90,41 +92,41 @@ fun TodoForm(todo: Todo, lists: List<TodoList>, onDelete: () -> Unit, onSave: (T
         Arrangement.spacedBy(12.dp),
     ) {
         OutlinedTextField(
-            title, { title = it.replace('\n', ' ').take(MAX_TITLE) }, Modifier.fillMaxWidth(), label = { Text("Title") },
+            title, { title = it.replace('\n', ' ').take(MAX_TITLE) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.title)) },
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
         )
 
-        Label("Due")
+        Label(stringResource(R.string.due))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(due == today, { due = today }, { Text("Today") })
-            FilterChip(due == today.plusDays(1), { due = today.plusDays(1) }, { Text("Tomorrow") })
+            FilterChip(due == today, { due = today }, { Text(stringResource(R.string.today)) })
+            FilterChip(due == today.plusDays(1), { due = today.plusDays(1) }, { Text(stringResource(R.string.tomorrow)) })
             val other = due?.takeIf { it != today && it != today.plusDays(1) }
-            FilterChip(other != null, { pickDate = true }, { Text(other?.let { dayName(it, today) } ?: "Pick a date") })
+            FilterChip(other != null, { pickDate = true }, { Text(other?.let { dayName(it, today) } ?: stringResource(R.string.pick_date)) })
             if (due != null) {
-                FilterChip(time != null, { pickTime = true }, { Text(time?.let(::timeName) ?: "Add a time") })
+                FilterChip(time != null, { pickTime = true }, { Text(time?.let(::timeName) ?: stringResource(R.string.add_time)) })
                 TextButton({ if (time != null) time = null else { due = null; reminder = null } }) {
-                    Text(if (time != null) "Remove time" else "Remove date")
+                    Text(stringResource(if (time != null) R.string.remove_time else R.string.remove_date))
                 }
             }
         }
 
         if (due != null) {
-            Label("Reminder")
+            Label(stringResource(R.string.reminder))
             // A value set elsewhere that isn't one of the choices is kept and shown.
-            val choices = REMINDERS + listOfNotNull(reminder?.takeIf { r -> REMINDERS.none { it.first == r } }?.let { it to "$it minutes before" })
+            val choices = (REMINDERS + listOfNotNull(reminder?.takeIf { it !in REMINDERS })).map { it to reminderName(it) }
             Choice(choices, reminder) { reminder = it }
             if (reminder != null && time == null) {
-                Text("Without a time, reminders count from 9:00 on the due day.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.todo_reminder_from_9), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
         if (lists.size > 1) {
-            Label("List")
+            Label(stringResource(R.string.list))
             Choice(lists.map { it.id to it.name }, list) { list = it }
         }
 
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            TextButton(onDelete) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
             Spacer(Modifier.weight(1f))
             Button(
                 {
@@ -136,7 +138,7 @@ fun TodoForm(todo: Todo, lists: List<TodoList>, onDelete: () -> Unit, onSave: (T
                     )
                 },
                 enabled = title.isNotBlank(),
-            ) { Text("Save") }
+            ) { Text(stringResource(R.string.save)) }
         }
     }
 
@@ -173,9 +175,9 @@ internal fun DateDialog(initial: LocalDate, onClose: () -> Unit, onPick: (LocalD
             TextButton({
                 state.selectedDateMillis?.let { onPick(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
                 onClose()
-            }) { Text("OK") }
+            }) { Text(stringResource(R.string.ok)) }
         },
-        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+        dismissButton = { TextButton(onClose) { Text(stringResource(R.string.cancel)) } },
     ) { DatePicker(state) }
 }
 
@@ -186,7 +188,7 @@ internal fun TimeDialog(initial: LocalTime, onClose: () -> Unit, onPick: (LocalT
     AlertDialog(
         onClose,
         text = { TimePicker(state) },
-        confirmButton = { TextButton({ onPick(LocalTime.of(state.hour, state.minute)); onClose() }) { Text("OK") } },
-        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+        confirmButton = { TextButton({ onPick(LocalTime.of(state.hour, state.minute)); onClose() }) { Text(stringResource(R.string.ok)) } },
+        dismissButton = { TextButton(onClose) { Text(stringResource(R.string.cancel)) } },
     )
 }

@@ -53,6 +53,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -72,6 +74,7 @@ import fr.johanbaskovec.organizer.data.MAX_TITLE
 import fr.johanbaskovec.organizer.data.Sort
 import fr.johanbaskovec.organizer.data.SyncState
 import fr.johanbaskovec.organizer.data.SyncStatus
+import fr.johanbaskovec.organizer.data.Texts
 import fr.johanbaskovec.organizer.data.Todo
 import fr.johanbaskovec.organizer.data.TodoList
 import fr.johanbaskovec.organizer.data.Todos
@@ -79,15 +82,15 @@ import fr.johanbaskovec.organizer.data.dueLabel
 import fr.johanbaskovec.organizer.data.inList
 import fr.johanbaskovec.organizer.data.reminderAt
 import fr.johanbaskovec.organizer.data.sorted
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import sh.calvin.reorderable.ReorderableItem
-import sh.calvin.reorderable.rememberReorderableLazyListState
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -112,7 +115,7 @@ fun TodoScreen(model: MainViewModel, data: Todos, account: AccountActions, allow
         if (todo.unreadable) return // nothing to bring back
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()
-            val answer = snackbar.showSnackbar("Deleted “${todo.title.take(40)}”", "Undo", duration = SnackbarDuration.Long)
+            val answer = snackbar.showSnackbar(Texts.get(R.string.deleted_item, todo.title.take(40)), Texts.get(R.string.undo), duration = SnackbarDuration.Long)
             if (answer == SnackbarResult.ActionPerformed) model.restore(todo)
         }
     }
@@ -138,7 +141,7 @@ fun TodoScreen(model: MainViewModel, data: Todos, account: AccountActions, allow
             )
             if (!allowed && data.todos.any { it.reminderAt()?.isAfter(now.toInstant()) == true }) NotificationsOff { allowNotifications(true) }
             if (todos.isEmpty()) {
-                Text("Nothing to do here. Add something below.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.nothing_to_do), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TodoItems(
                 todos, movable = sort == Sort.MANUAL, now = now,
@@ -180,13 +183,13 @@ private fun Menu(account: AccountActions, sort: Sort, onSort: (Sort) -> Unit, on
     var open by remember { mutableStateOf(false) }
     fun close(action: () -> Unit) = { open = false; action() }
     Box {
-        IconButton({ open = true }) { Icon(painterResource(R.drawable.ic_more), "Menu") }
+        IconButton({ open = true }) { Icon(painterResource(R.drawable.ic_more), stringResource(R.string.menu)) }
         DropdownMenu(open, { open = false }) {
             DropdownMenuItem(
-                { Text(if (sort == Sort.DUE) "Sort by my order" else "Sort by due date") },
+                { Text(stringResource(if (sort == Sort.DUE) R.string.sort_manual else R.string.sort_due)) },
                 close { onSort(if (sort == Sort.DUE) Sort.MANUAL else Sort.DUE) },
             )
-            DropdownMenuItem({ Text("Rename list") }, close(onRename))
+            DropdownMenuItem({ Text(stringResource(R.string.rename_list)) }, close(onRename))
             AccountMenuItems(account) { open = false }
         }
     }
@@ -206,14 +209,14 @@ private fun ListTabs(data: Todos, current: TodoList, now: ZonedDateTime, onOpen:
                 trailingIcon = if (open.isEmpty()) null else ({
                     val colors = MaterialTheme.colorScheme
                     Badge(
-                        Modifier.semantics { contentDescription = "${open.size} to do" + if (overdue) ", some overdue" else "" },
+                        Modifier.semantics { contentDescription = Texts.plural(R.plurals.to_do_count, open.size, open.size) + if (overdue) Texts.get(R.string.some_overdue) else "" },
                         containerColor = if (overdue) colors.error else colors.surfaceContainerHighest,
                         contentColor = if (overdue) colors.onError else colors.onSurface,
                     ) { Text("${open.size}") }
                 }),
             )
         }
-        item { TextButton(onNew) { Text("+ New list") } }
+        item { TextButton(onNew) { Text(stringResource(R.string.new_list_button)) } }
     }
 }
 
@@ -221,8 +224,8 @@ private fun ListTabs(data: Todos, current: TodoList, now: ZonedDateTime, onOpen:
 private fun NotificationsOff(allow: () -> Unit) {
     Surface(Modifier.padding(16.dp, 8.dp), color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
         Row(Modifier.padding(16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Your reminders can't be shown: notifications are off.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            TextButton(allow) { Text("Allow") }
+            Text(stringResource(R.string.notifications_off), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            TextButton(allow) { Text(stringResource(R.string.allow)) }
         }
     }
 }
@@ -256,17 +259,17 @@ private fun TodoItems(
                 Surface(shadowElevation = if (lifted) 6.dp else 0.dp) {
                     Column {
                         Row(
-                            Modifier.fillMaxWidth().clickable(onClickLabel = "Edit") { onOpen(todo) }.padding(start = 4.dp, end = 4.dp),
+                            Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.edit)) { onOpen(todo) }.padding(start = 4.dp, end = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Checkbox(
                                 todo.done, { onDone(todo, it) }, enabled = !todo.unreadable,
-                                modifier = Modifier.semantics { contentDescription = "Done: ${todo.title}" },
+                                modifier = Modifier.semantics { contentDescription = Texts.get(R.string.done_todo, todo.title) },
                             )
                             TodoText(todo, now, Modifier.weight(1f).padding(vertical = 12.dp))
                             if (movable && !todo.done && !todo.unreadable) {
                                 Icon(
-                                    painterResource(R.drawable.ic_drag), "Move ${todo.title}",
+                                    painterResource(R.drawable.ic_drag), stringResource(R.string.move_todo, todo.title),
                                     Modifier
                                         .draggableHandle(
                                             onDragStarted = { dragging = true },
@@ -277,8 +280,8 @@ private fun TodoItems(
                                         )
                                         .semantics {
                                             customActions = listOf(
-                                                CustomAccessibilityAction("Move up") { moveBy(todo, -1) },
-                                                CustomAccessibilityAction("Move down") { moveBy(todo, 1) },
+                                                CustomAccessibilityAction(Texts.get(R.string.move_up)) { moveBy(todo, -1) },
+                                                CustomAccessibilityAction(Texts.get(R.string.move_down)) { moveBy(todo, 1) },
                                             )
                                         }
                                         .size(48.dp).padding(12.dp),
@@ -312,7 +315,7 @@ private fun TodoText(todo: Todo, now: ZonedDateTime, modifier: Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(due.text, style = MaterialTheme.typography.bodySmall, color = color)
                 if (todo.reminder != null && !todo.done) {
-                    Icon(painterResource(R.drawable.ic_bell), "Reminder set", Modifier.size(14.dp), tint = color)
+                    Icon(painterResource(R.drawable.ic_bell), stringResource(R.string.reminder_set), Modifier.size(14.dp), tint = color)
                 }
             }
         }
@@ -336,11 +339,11 @@ private fun AddBar(onAdd: (String) -> Unit) {
         ) {
             OutlinedTextField(
                 title, { title = it.take(MAX_TITLE) }, Modifier.weight(1f),
-                placeholder = { Text("What needs doing?") }, singleLine = true, shape = MaterialTheme.shapes.extraLarge,
+                placeholder = { Text(stringResource(R.string.what_needs_doing)) }, singleLine = true, shape = MaterialTheme.shapes.extraLarge,
                 keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { add() }),
             )
-            FilledIconButton(add, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.ic_add), "Add") }
+            FilledIconButton(add, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.ic_add), stringResource(R.string.add)) }
         }
     }
 }
@@ -356,32 +359,31 @@ private fun ListNameDialog(
     var name by rememberSaveable(dialog) { mutableStateOf(if (isNew) "" else list.name) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     if (confirmDelete) {
-        val what = if (todoCount > 0) " and its $todoCount todo${if (todoCount > 1) "s" else ""}" else ""
         AlertDialog(
             onDismissRequest = onClose,
-            title = { Text("Delete “${list.name}”$what?") },
-            confirmButton = { TextButton({ onClose(); onDelete() }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClose) { Text("Cancel") } },
+            title = { Text(if (todoCount > 0) pluralStringResource(R.plurals.delete_list_with_todos, todoCount, todoCount, list.name) else stringResource(R.string.delete_list_question, list.name)) },
+            confirmButton = { TextButton({ onClose(); onDelete() }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClose) { Text(stringResource(R.string.cancel)) } },
         )
         return
     }
     val save = { if (name.isNotBlank()) { onClose(); onSave(name) } }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text(if (isNew) "New list" else "Rename list") },
+        title = { Text(stringResource(if (isNew) R.string.new_list else R.string.rename_list)) },
         text = {
             Column {
                 OutlinedTextField(
-                    name, { name = it.take(MAX_LIST_NAME) }, label = { Text("Name") }, singleLine = true,
+                    name, { name = it.take(MAX_LIST_NAME) }, label = { Text(stringResource(R.string.name)) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { save() }),
                 )
                 if (!isNew && list.id != DEFAULT_LIST) {
-                    TextButton({ confirmDelete = true }) { Text("Delete list", color = MaterialTheme.colorScheme.error) }
+                    TextButton({ confirmDelete = true }) { Text(stringResource(R.string.delete_list), color = MaterialTheme.colorScheme.error) }
                 }
             }
         },
-        confirmButton = { TextButton(save, enabled = name.isNotBlank()) { Text("Save") } },
-        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+        confirmButton = { TextButton(save, enabled = name.isNotBlank()) { Text(stringResource(R.string.save)) } },
+        dismissButton = { TextButton(onClose) { Text(stringResource(R.string.cancel)) } },
     )
 }

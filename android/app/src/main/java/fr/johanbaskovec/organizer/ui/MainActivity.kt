@@ -2,6 +2,7 @@ package fr.johanbaskovec.organizer.ui
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -18,13 +19,17 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import fr.johanbaskovec.organizer.data.Texts
 import fr.johanbaskovec.organizer.reminders.Reminders
-import kotlinx.coroutines.delay
 import java.time.LocalDate
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private val model: MainViewModel by viewModels()
+    // With this activity's own application: Android's default factory keeps the first one it saw (tests start several).
+    private val model: MainViewModel by viewModels { viewModelFactory { initializer { MainViewModel(application) } } }
 
     /** The question was asked with the banner's button, not by saving a reminder. */
     private var fromBanner = false
@@ -36,8 +41,13 @@ class MainActivity : ComponentActivity() {
         if (!granted && fromBanner && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) openSettings()
     }
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(Texts.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Texts.use(resources)
         enableEdgeToEdge()
         if (savedInstanceState == null) openFrom(intent)
         // While the app is on screen: sync when it's opened, then every minute.
@@ -58,8 +68,10 @@ class MainActivity : ComponentActivity() {
                 Surface(color = MaterialTheme.colorScheme.background) {
                     val data by model.repository.data.collectAsStateWithLifecycle()
                     val session by model.account.session.collectAsStateWithLifecycle()
+                    val recoveryKey by model.recoveryKey.collectAsStateWithLifecycle()
                     when {
                         !data.loaded -> Unit // a few milliseconds
+                        recoveryKey != null -> RecoveryKeyScreen(recoveryKey!!, model::recoveryKeySaved)
                         session == null -> LoginScreen(model)
                         else -> MainScreen(model, data, session!!.username, ::allowNotifications)
                     }

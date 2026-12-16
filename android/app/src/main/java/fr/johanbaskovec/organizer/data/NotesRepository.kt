@@ -1,5 +1,8 @@
 package fr.johanbaskovec.organizer.data
 
+import fr.johanbaskovec.organizer.R
+import java.time.Instant
+import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,8 +14,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import java.time.Instant
-import java.util.UUID
 
 /** What the notes screens show. [pending]: ids of notes with changes the server doesn't have yet. */
 data class NotesData(val loaded: Boolean = false, val notes: List<Note> = emptyList(), val pending: Set<String> = emptySet())
@@ -269,7 +270,7 @@ class NotesRepository(
             reply.ok -> sent(entry, note, json.decodeFromString(reply.body))
             conflict != null -> outdated(note, open(conflict, session.dataKey), isNew)
             reply.code == 404 && !isNew -> recreate(note.id) // deleted on another device
-            else -> throw UserError(if (reply.body.isEmpty()) "Saving a note failed (${reply.code})" else api.errorMessage(reply))
+            else -> throw UserError(if (reply.body.isEmpty()) Texts.get(R.string.error_saving_note, reply.code) else api.errorMessage(reply))
         }
     }
 
@@ -293,7 +294,7 @@ class NotesRepository(
 
     /** The server has a newer version (409): merge if possible, else keep both until the user chooses. */
     private suspend fun outdated(note: Note, theirs: Note, isNew: Boolean) {
-        if (theirs.unreadable) throw UserError("A note changed on another device can't be decrypted.")
+        if (theirs.unreadable) throw UserError(Texts.get(R.string.error_their_note_unreadable))
         // A new note that already exists: this device's earlier upload, whose answer was lost.
         val base = if (isNew) theirs.content.takeIf { theirs.version == 1L } else note.base
         locked {
@@ -332,7 +333,7 @@ class NotesRepository(
         // Changed on another device meanwhile: that version is kept.
         val restored = conflict?.let { open(it, session.dataKey).copy(generation = 0) }
         if (restored == null && !reply.ok && reply.code != 404) {
-            throw UserError(if (reply.body.isEmpty()) "Deleting a note failed (${reply.code})" else api.errorMessage(reply))
+            throw UserError(if (reply.body.isEmpty()) Texts.get(R.string.error_deleting_note, reply.code) else api.errorMessage(reply))
         }
         val kept = locked {
             if (change(entry.id)?.delete != true) return@locked false // created again meanwhile
@@ -340,7 +341,7 @@ class NotesRepository(
             restored?.let(::put)
             restored != null
         }
-        if (kept) notice.value = "A note you deleted had been changed on another device, so it was kept."
+        if (kept) notice.value = Texts.get(R.string.deleted_note_kept)
     }
 
     // ---- Getting the other devices' changes ----
@@ -360,7 +361,7 @@ class NotesRepository(
         val versions = locked { serverVersions() }
         val reply = api.notes(session.token, fingerprint(versions))
         if (reply.code == 304) return // nothing changed
-        if (!reply.ok) throw UserError("Loading the notes failed (${reply.code})")
+        if (!reply.ok) throw UserError(Texts.get(R.string.error_loading_notes, reply.code))
         val rows = json.decodeFromString<List<Row>>(reply.body)
         val known = versions.toMap()
         val fresh = rows.filter { known[it.id] != it.version }.map { open(it, session.dataKey) }

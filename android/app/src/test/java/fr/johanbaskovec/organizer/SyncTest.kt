@@ -12,6 +12,7 @@ import org.junit.FixMethodOrder
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.MethodSorters
+import java.io.File
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
@@ -19,8 +20,9 @@ import java.time.ZonedDateTime
 import java.util.TimeZone
 
 /**
- * With a real server and an account made in a browser by e2e/test_android.py,
- * which afterwards checks in the browser what these tests changed.
+ * With real (local) servers started by e2e/test_android.py: one phone creates
+ * the account and its data, others read and change them. In order: each test
+ * goes on from the previous one's data, and ScreensTest from the last.
  */
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -52,6 +54,45 @@ class SyncTest {
 
     private suspend fun phone(name: String) = Phone(name).also { it.open(); it.account.login(user, password); assertTrue(it.syncAll()) }
 
+    private val paris = ZoneId.of("Europe/Paris")
+    /** Set by the script: tomorrow, and the Monday after. */
+    private val day get() = LocalDate.parse(System.getenv("E2E_DAY")!!)
+    private val monday get() = LocalDate.parse(System.getenv("E2E_MONDAY")!!)
+    private fun at(date: LocalDate, hour: Int, minute: Int = 0) = date.atTime(hour, minute).atZone(paris)
+    private fun draft(title: String, start: ZonedDateTime, end: ZonedDateTime, reminder: Int? = null, repeat: Repeat? = null, notes: String = "") =
+        Draft(title, notes, false, stored(start, false), stored(end, false), reminder, repeat)
+
+    @Test fun `0 creates an account, its lists, todos, events and notes`() = runBlocking {
+        val w = Phone("w").apply { open() }
+        suspend fun registerError(name: String, pw: String) =
+            runCatching { w.account.register(name, pw) { fail("registered") } }.exceptionOrNull()?.message ?: "none"
+        assertTrue(registerError(user, "short").contains("12 characters"))
+        assertTrue(registerError(user, "${user}2026!!").contains("too easy to guess"))
+        assertTrue(registerError("é", password).contains("3 to 32 characters")) // the server's rule
+        var recoveryKey: String? = null
+        w.account.register(user, password) { recoveryKey = it }
+        File(System.getenv("E2E_RECOVERY_FILE")!!).writeText(recoveryKey!!)
+        assertEquals(user, w.account.session.value!!.username)
+        assertTrue(Phone("w2").apply { open() }.let { runCatching { it.account.register(user, password) {} }.exceptionOrNull()!!.message!! }
+            .contains("already taken"))
+
+        // As a person would, one after the other: the newest todo comes first.
+        for (title in listOf("Finished", "First", "Second", "Third")) w.repo.addTodo(title, DEFAULT_LIST)
+        w.repo.editTodo(w.todo("Finished").id) { it.copy(done = true) }
+        w.repo.editTodo(w.todo("Third").id) { it.copy(due = LocalDate.now().plusDays(2).toString(), dueTime = "14:30", reminder = 60) }
+        w.repo.addTodo("Crème fraîche 🧀", w.repo.addList("Courses"))
+        w.calendar.save(listOf(
+            fromDraft(CalendarEvent(newEventId()), draft("Dentist 🦷", at(day, 9, 30), at(day, 10, 15), 15, notes = "Bring the X-rays"), paris),
+            fromDraft(CalendarEvent(newEventId()), Draft("Holiday", "", true, stored(at(day.plusDays(3), 0), true), stored(at(day.plusDays(6), 0), true), null, null), paris),
+            fromDraft(CalendarEvent(newEventId()), draft("Gym", at(monday, 18), at(monday, 19), repeat = Repeat(Repeat.WEEKLY, 1, listOf(1, 4), count = 6)), paris),
+        ))
+        for ((body, tags, pinned) in listOf(Triple("# Recette\n\n- [ ] œufs\n- [x] farine", listOf("cuisine"), true), Triple("Shared", emptyList(), false), Triple("Delete me", emptyList(), false))) {
+            w.notes.save(java.util.UUID.randomUUID().toString(), 0, NotePatch(body = body, tags = tags, pinned = pinned))
+        }
+        assertTrue(w.syncAll())
+        assertEquals(listOf(0, 0, 0), listOf(w.repo.status.value.pending, w.calendar.status.value.pending, w.notes.status.value.pending))
+    }
+
     @Test fun `1 wrong password, no connection`() = runBlocking {
         val phone = Phone("x").apply { open() }
         val wrong = runCatching { phone.account.login(user, "not the password") }.exceptionOrNull()
@@ -61,14 +102,14 @@ class SyncTest {
         assertNull(phone.repo.session.value)
     }
 
-    @Test fun `2 reads what the website wrote`() = runBlocking {
+    @Test fun `2 reads what the other phone wrote`() = runBlocking {
         val phone = phone("a")
         assertEquals(listOf("Todo", "Courses"), phone.repo.data.value.lists.map { it.name })
         assertEquals(listOf("Third", "Second", "First", "Finished"), phone.titles("Todo"))
         assertEquals(listOf("Crème fraîche 🧀"), phone.titles("Courses"))
         val third = phone.todo("Third")
         assertEquals(listOf(LocalDate.now().plusDays(2).toString(), "14:30", 60), listOf(third.due, third.dueTime, third.reminder))
-        assertEquals(third.reminderAt()!!.epochSecond, third.remindAt) // same reminder time as the browser worked out
+        assertEquals(third.reminderAt()!!.epochSecond, third.remindAt) // what the server rings by
         assertTrue(phone.todo("Finished").done)
         // A restarted app has it all without the server.
         val again = Phone("a").apply { offline = true; open() }
@@ -95,7 +136,7 @@ class SyncTest {
         assertEquals("only todos on the server's side left", a.todos.size, a.db.todos().size)
     }
 
-    @Test fun `4 what the website checks afterwards`() = runBlocking {
+    @Test fun `4 moves, ticks, lists, undo`() = runBlocking {
         val a = phone("a")
         val third = a.todo("Third"); val first = a.todo("First")
         a.repo.moveTodo(listOf(first.id) + a.todos.inList(DEFAULT_LIST, a.repo.data.value.lists).sorted(Sort.MANUAL).map { it.id }.filter { it != first.id }, first.id)
@@ -136,22 +177,14 @@ class SyncTest {
 
     // ---- Calendar and notes: the same account, their own servers ----
 
-    private val paris = ZoneId.of("Europe/Paris")
-    /** Set by the script, the same days as in the browser: tomorrow, and the Monday after. */
-    private val day get() = LocalDate.parse(System.getenv("E2E_DAY")!!)
-    private val monday get() = LocalDate.parse(System.getenv("E2E_MONDAY")!!)
-    private fun at(date: LocalDate, hour: Int, minute: Int = 0) = date.atTime(hour, minute).atZone(paris)
-    private fun draft(title: String, start: ZonedDateTime, end: ZonedDateTime, reminder: Int? = null, repeat: Repeat? = null, notes: String = "") =
-        Draft(title, notes, false, stored(start, false), stored(end, false), reminder, repeat)
-
-    @Test fun `6 calendar - reads the website's events, changes them`() = runBlocking {
-        TimeZone.setDefault(TimeZone.getTimeZone(paris)) // the browser's too
+    @Test fun `6 calendar - reads the other phone's events, changes them`() = runBlocking {
+        TimeZone.setDefault(TimeZone.getTimeZone(paris)) // the other phone's too
         val a = phone("cal-a")
         val dentist = a.event("Dentist 🦷")
         assertEquals(at(day, 9, 30).toInstant(), dentist.range(paris).start.toInstant())
         assertEquals(at(day, 10, 15).toInstant(), dentist.range(paris).end.toInstant())
         assertEquals(15 to "Bring the X-rays", dentist.reminder to dentist.notes)
-        assertEquals(dentist.reminderAt(paris)!!.epochSecond, dentist.remindAt) // the same as the browser worked out
+        assertEquals(dentist.reminderAt(paris)!!.epochSecond, dentist.remindAt) // what the server rings by
         val holiday = a.event("Holiday")
         assertEquals(listOf(true, day.plusDays(3).toString(), day.plusDays(6).toString()), listOf(holiday.allDay, holiday.start, holiday.end))
         val gym = a.event("Gym")
@@ -175,7 +208,7 @@ class SyncTest {
         assertEquals(listOf(month[1].occurrence), b.event("Gym").exdates)
     }
 
-    @Test fun `7 notes - reads the website's notes, edits, merges, conflicts`() = runBlocking {
+    @Test fun `7 notes - reads the other phone's notes, edits, merges, conflicts`() = runBlocking {
         val a = phone("notes-a")
         val b = phone("notes-b")
         val recipe = a.note("# Recette")
@@ -218,5 +251,61 @@ class SyncTest {
             assertEquals(0, phone.notes.status.value.pending)
         }
         assertEquals(listOf("cuisine", "maison"), b.note("# Recette").tags)
+    }
+
+    @Test fun `8 a new phone gets it all, the servers can't read it`() = runBlocking {
+        TimeZone.setDefault(TimeZone.getTimeZone(paris))
+        val z = phone("z")
+        assertEquals(listOf("À faire", "Boulot"), z.repo.data.value.lists.map { it.name })
+        assertEquals(listOf("Typed while logged out", "First", "From phone A", "Second, from B", "Third"), z.titles("À faire"))
+        assertTrue(z.todo("Third").done)
+        assertEquals(listOf("Crème fraîche 🧀", "Réunion “équipe” 🚀"), z.titles("Boulot"))
+        val meeting = z.todo("Réunion “équipe” 🚀")
+        assertEquals(listOf(LocalDate.now().plusDays(1).toString(), "08:05", 15), listOf(meeting.due, meeting.dueTime, meeting.reminder))
+
+        val dentist = z.event("Dentist 🦷 (moved)")
+        assertEquals(listOf(at(day, 11).toInstant(), at(day, 11, 45).toInstant(), 15, "Bring the X-rays"),
+            listOf(dentist.range(paris).start.toInstant(), dentist.range(paris).end.toInstant(), dentist.reminder, dentist.notes))
+        assertEquals(at(day, 10, 45).toEpochSecond(), dentist.remindAt)
+        val gym = z.event("Gym")
+        assertEquals(listOf(monday.plusDays(3).toString()) to 6, gym.exdates to gym.repeat!!.count)
+        assertEquals(gym.id to at(monday.plusDays(3), 19).toInstant(), z.event("Gym (late)").let { it.seriesId to it.range(paris).start.toInstant() })
+        assertEquals(Repeat.DAILY to 3, z.event("Réunion “équipe” 🚀").repeat!!.let { it.freq to it.count })
+
+        val token = z.repo.session.value!!.token
+        val json = kotlinx.serialization.json.Json { encodeDefaults = true }
+        val todos = json.encodeToString(Api(serverUrl!!).sync(SyncRequest(0, emptyList(), emptyList()), token))
+        val events = json.encodeToString(Api(calendarUrl!!).calendarSync(CalendarSyncRequest(0, emptyList(), emptyList()), token))
+        val notes = Api(notesUrl!!).notes(token, null).body
+        assertTrue(todos.length > 1000 && events.length > 1000 && notes.length > 1000)
+        // With a quote: three letters alone turn up by chance in encrypted data.
+        for ((name, raw, secrets) in listOf(
+            Triple("todos", todos, listOf("\"First", "Crème", "Boulot", "Réunion", "Typed")),
+            Triple("calendar", events, listOf("Dentist", "\"Gym", "Réunion", "X-rays", "weekly")),
+            Triple("notes", notes, listOf("Recette", "œufs", "cuisine", "téléphone", "Shared")),
+        )) for (secret in secrets) assertFalse("the $name server can read $secret", raw.contains(secret))
+    }
+
+    @Test fun `9 forgotten password - the recovery key sets a new one, the data stays readable`() = runBlocking {
+        val a = phone("a")
+        val key = File(System.getenv("E2E_RECOVERY_FILE")!!).readText()
+        val r = Phone("r").apply { open() }
+        val newPassword = System.getenv("E2E_NEW_PASSWORD")!!
+        fun error(block: suspend () -> Unit) = runBlocking { runCatching { block() }.exceptionOrNull()?.message ?: "none" }
+        assertTrue(error { r.account.recover(user, "not a key", newPassword) }.contains("doesn’t look like a recovery key"))
+        assertTrue(error { r.account.recover(user, "0000-0000-0000-0000-0000-0000-00", newPassword) }.contains("Wrong username or recovery key"))
+        assertTrue(error { r.account.recover(user, key, "short") }.contains("12 characters"))
+        r.account.recover(user, key.lowercase().replace("-", " "), newPassword) // as typed by hand
+        assertTrue(r.syncAll())
+        assertEquals(a.todos.toSet(), r.todos.toSet())
+        assertEquals(a.events.toSet(), r.events.toSet())
+        assertEquals(a.allNotes.map { it.body }.toSet(), r.allNotes.map { it.body }.toSet())
+        // The other phones are logged out, the old password no longer works, the new one does.
+        a.repo.sync()
+        assertNull(a.repo.session.value)
+        assertTrue(error { Phone("x2").apply { open() }.account.login(user, password) }.contains("Wrong username or password"))
+        Phone("n").apply { open(); account.login(user, newPassword); assertTrue(syncAll()); assertEquals(r.todos.toSet(), todos.toSet()) }
+        // The recovery key still works afterwards: it's the same one.
+        assertEquals("none", error { Phone("r2").apply { open() }.account.recover(user, key, newPassword) })
     }
 }

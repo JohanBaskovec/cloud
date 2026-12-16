@@ -5,9 +5,15 @@ websites: todos, calendar and notes, one tab each. It uses the same server APIs
 and the same end-to-end encryption, so the websites and the app can be used
 side by side.
 
-- **Account:** one login for the three apps, as on the websites; logging out
-  logs out of all three. The app only logs in: creating an account and
-  resetting a password are done on a website.
+- **Account:** one login for the three apps; logging out logs out of all
+  three. Creating an account shows its recovery key once: with it, "Forgot
+  your password?" sets a new password and the data stays readable (nobody else
+  can reset it). Passwords must be 12+ characters and hard to guess (zxcvbn).
+- **Languages:** English and French, as the phone (or Android's per-app
+  language setting) says; any other language gets English. The whole screen
+  follows, dates and Android's own parts too: a phone in German shows "Friday"
+  next to "Today", not "Freitag". The texts are in `res/values/strings.xml`
+  and `res/values-fr/strings.xml`: a new text goes in both.
 - **Calendar:** month view or a list of the next three months; events, all-day
   events, repeating events (daily, weekly on chosen days, monthly, yearly;
   until a date or a number of times), and changing or deleting "this event",
@@ -128,18 +134,21 @@ If the key is lost, make a new one, then uninstall and reinstall the app.
     ANDROID_HOME=/opt/android-sdk /root/e2e-venv/bin/python -I android/e2e/test_android.py
 
 This starts local todo, calendar and notes servers (one accounts database),
-then checks the app's code (under Robolectric, no phone needed) against the
-websites in Chromium: they read each other's todos, events (repeating ones
-too) and notes; offline changes, two devices, merges and conflicts, screens.
-The rules shared with the websites (dates, repeat rules, series edits, notes
-merging) and the reminders are also tested on their own:
+then runs the app's code (under Robolectric, no phone needed) against them
+(`SyncTest`, then `ScreensTest`): one phone creates an account, its todos,
+events (repeating ones too) and notes; others read and change them, offline
+too, with merges and conflicts; the servers can't read any of it; the recovery
+key sets a new password; then the same on the app's screens. The rules (dates,
+repeat rules, series edits, notes merging, encryption), the reminders and the
+languages are also tested on their own:
 
     cd android && ANDROID_HOME=/opt/android-sdk ./gradlew :app:testDebugUnitTest
 
 Those run the app's code, not the app as installed. That is for
 `e2e/test_emulator.py`, with an emulator: it opens the "Organizer dev" that will be
-published, then the same app built for local servers, where it logs in, syncs both
-ways with the websites and keeps its data when closed. GitHub runs it for every
+published, then the same app built for local servers, where it creates an account,
+gets everything back from the servers after its data is wiped, and keeps its data
+when closed. GitHub runs it for every
 push to `dev` (`scripts/emulator.sh` starts the emulator there), and nothing is
 published if it fails.
 

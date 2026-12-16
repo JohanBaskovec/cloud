@@ -1,5 +1,6 @@
 package fr.johanbaskovec.organizer.data
 
+import fr.johanbaskovec.organizer.R
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -10,15 +11,22 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.temporal.ChronoUnit
 
-// Due dates and reminder times, with the same rules as todo/static/dates.js.
+// Due dates and reminder times, with the rules the website had (todo/static/dates.js).
 // A due date is a local calendar day with an optional local time: "due Monday"
 // stays Monday wherever the phone is.
 
 /** Reminder choices: minutes before the due time. */
-val REMINDERS: List<Pair<Int?, String>> = listOf(
-    null to "No reminder", 0 to "At due time", 15 to "15 minutes before", 60 to "1 hour before",
-    1440 to "1 day before", 10080 to "1 week before",
-)
+val REMINDERS: List<Int?> = listOf(null, 0, 15, 60, 1440, 10080)
+
+/** "No reminder", "At due time" (or "At start time" for an [event]), "15 minutes before", "1 day before"… */
+fun reminderName(minutes: Int?, event: Boolean = false): String = when {
+    minutes == null -> Texts.get(R.string.no_reminder)
+    minutes == 0 -> Texts.get(if (event) R.string.at_start_time else R.string.at_due_time)
+    minutes % 10080 == 0 -> Texts.plural(R.plurals.weeks_before, minutes / 10080, minutes / 10080)
+    minutes % 1440 == 0 -> Texts.plural(R.plurals.days_before, minutes / 1440, minutes / 1440)
+    minutes % 60 == 0 -> Texts.plural(R.plurals.hours_before, minutes / 60, minutes / 60)
+    else -> Texts.plural(R.plurals.minutes_before, minutes, minutes)
+}
 
 /** Todos due on a day without a time count from this hour for reminders. */
 private val DAY_REMINDER_TIME: LocalTime = LocalTime.of(9, 0)
@@ -52,9 +60,9 @@ enum class DueState { OVERDUE, TODAY, LATER }
 data class DueLabel(val text: String, val state: DueState)
 
 fun dayName(day: LocalDate, today: LocalDate): String = when (ChronoUnit.DAYS.between(today, day)) {
-    0L -> "Today"
-    1L -> "Tomorrow"
-    -1L -> "Yesterday"
+    0L -> Texts.get(R.string.today)
+    1L -> Texts.get(R.string.tomorrow)
+    -1L -> Texts.get(R.string.yesterday)
     in 2..6 -> day.format(DateTimeFormatter.ofPattern("EEEE"))
     else -> day.format(DateTimeFormatter.ofPattern(if (day.year == today.year) "EEE d MMM" else "d MMM yyyy"))
 }
@@ -68,7 +76,7 @@ fun Todo.dueLabel(now: ZonedDateTime = ZonedDateTime.now(), grace: Duration = Du
     // Without a time it's only overdue once the day is over.
     val moment = dueClock?.let { day.atTime(it) } ?: day.plusDays(1).atStartOfDay()
     return when {
-        !done && !moment.atZone(now.zone).plus(grace).isAfter(now) -> DueLabel("Overdue · $text", DueState.OVERDUE)
+        !done && !moment.atZone(now.zone).plus(grace).isAfter(now) -> DueLabel(Texts.get(R.string.overdue, text), DueState.OVERDUE)
         day == now.toLocalDate() -> DueLabel(text, DueState.TODAY)
         else -> DueLabel(text, DueState.LATER)
     }

@@ -2,10 +2,12 @@ package fr.johanbaskovec.organizer.ui
 
 import android.app.Application
 import android.content.Context
+import androidx.annotation.StringRes
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import fr.johanbaskovec.organizer.App
+import fr.johanbaskovec.organizer.R
 import fr.johanbaskovec.organizer.data.CalendarEvent
 import fr.johanbaskovec.organizer.data.DEFAULT_LIST
 import fr.johanbaskovec.organizer.data.NotePatch
@@ -13,8 +15,10 @@ import fr.johanbaskovec.organizer.data.OfflineError
 import fr.johanbaskovec.organizer.data.Sort
 import fr.johanbaskovec.organizer.data.SyncState
 import fr.johanbaskovec.organizer.data.SyncStatus
+import fr.johanbaskovec.organizer.data.Texts
 import fr.johanbaskovec.organizer.data.Todo
 import fr.johanbaskovec.organizer.data.UserError
+import java.time.LocalDate
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -22,12 +26,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 
-data class LoginState(val busy: Boolean = false, val error: String = "")
+/** The screens before the account is open. */
+enum class AuthScreen { LOGIN, REGISTER, RECOVER }
+
+data class LoginState(val busy: Boolean = false, val error: String = "", val screen: AuthScreen = AuthScreen.LOGIN)
 
 /** The three apps, as tabs at the bottom of the screen. */
-enum class Tab(val label: String) { TODOS("Todos"), CALENDAR("Calendar"), NOTES("Notes") }
+enum class Tab(@param:StringRes val label: Int) { TODOS(R.string.tab_todos), CALENDAR(R.string.tab_calendar), NOTES(R.string.tab_notes) }
 
 /** How the calendar shows the days. */
 enum class CalendarView { MONTH, AGENDA }
@@ -92,18 +98,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit { putString("calendar-view", value.name.lowercase()) }
     }
 
-    fun login(username: String, password: String) {
+    /** Shown once, right after creating the account; kept nowhere else. */
+    val recoveryKey = MutableStateFlow<String?>(null)
+
+    fun showAuth(screen: AuthScreen) {
+        if (!login.value.busy) login.value = LoginState(screen = screen)
+    }
+
+    fun login(username: String, password: String) = authenticate { account.login(username, password) }
+    fun register(username: String, password: String) = authenticate { account.register(username, password) { recoveryKey.value = it } }
+    fun recover(username: String, key: String, password: String) = authenticate { account.recover(username, key, password) }
+    fun recoveryKeySaved() {
+        recoveryKey.value = null
+    }
+
+    private fun authenticate(action: suspend () -> Unit) {
+        val screen = login.value.screen
         if (login.value.busy) return
-        login.value = LoginState(busy = true)
+        login.value = LoginState(busy = true, screen = screen)
         viewModelScope.launch {
             login.value = try {
-                account.login(username, password)
+                action()
                 app.reminders.cancelLoggedOut()
                 sync()
                 LoginState()
             } catch (e: Exception) {
                 val known = e is UserError || e is OfflineError
-                LoginState(error = if (known) e.message!! else "Something went wrong: ${e.message ?: e}")
+                LoginState(error = if (known) e.message!! else Texts.get(R.string.error_unexpected, e.message ?: e.toString()), screen = screen)
             }
         }
     }
@@ -143,7 +164,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteNote(id: String) = app.inOrder { notes.delete(id) }
 
     fun resolveConflict(id: String, keepMine: Boolean) = app.inOrder {
-        if (notes.resolveConflict(id, keepMine) != null) notes.notice.value = "Your version was saved as a separate note."
+        if (notes.resolveConflict(id, keepMine) != null) notes.notice.value = Texts.get(R.string.kept_as_separate)
     }
 
     fun refreshPermission() {

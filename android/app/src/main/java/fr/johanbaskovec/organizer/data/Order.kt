@@ -1,14 +1,14 @@
 package fr.johanbaskovec.organizer.data
 
-// The order of todos and lists, with the same rules as todo/static/app.js.
+import fr.johanbaskovec.organizer.R
+
+// The order of todos and lists, with the rules the website had (todo/static/app.js).
 
 enum class Sort { MANUAL, DUE }
 
-const val DEFAULT_LIST_NAME = "Todo"
-
 /** The default list exists even before it has a record (it gets one when renamed). */
 fun listsInOrder(stored: List<TodoList>): List<TodoList> {
-    val default = stored.find { it.id == DEFAULT_LIST } ?: TodoList(DEFAULT_LIST, DEFAULT_LIST_NAME)
+    val default = stored.find { it.id == DEFAULT_LIST } ?: TodoList(DEFAULT_LIST, Texts.get(R.string.default_list_name))
     return listOf(default) + stored.filter { it.id != DEFAULT_LIST }.sortedWith(compareBy({ it.created }, { it.id }))
 }
 

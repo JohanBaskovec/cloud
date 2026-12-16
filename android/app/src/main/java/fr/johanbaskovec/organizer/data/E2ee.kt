@@ -1,7 +1,6 @@
 package fr.johanbaskovec.organizer.data
 
-import org.bouncycastle.crypto.generators.Argon2BytesGenerator
-import org.bouncycastle.crypto.params.Argon2Parameters
+import fr.johanbaskovec.organizer.R
 import java.security.SecureRandom
 import java.text.Normalizer
 import java.util.Base64
@@ -9,10 +8,25 @@ import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import org.bouncycastle.crypto.generators.Argon2BytesGenerator
+import org.bouncycastle.crypto.params.Argon2Parameters
 
 /**
- * End-to-end encryption, byte for byte the same as common/static/e2ee.js
- * (which explains the design): the websites and this app read each other's data.
+ * End-to-end encryption. Nothing secret ever leaves the phone:
+ *
+ *     password ──Argon2id(salt)──> master ──HKDF──> login key   (sent to the server)
+ *                                           └─HKDF──> unlock key  (never sent)
+ *
+ * Argon2id needs a lot of memory (64 MiB), which makes guessing passwords slow
+ * even on graphics cards. The server tells the parameters an account uses ("kdf").
+ *
+ * Data key: a random AES-256 key that encrypts the user's data. The server
+ * stores it only locked ("wrapped") by the unlock key, and by the recovery
+ * key, so the password (or the recovery key) can open it on any phone.
+ *
+ * Encrypted values look like "v1.<base64url(iv | ciphertext)>". The format is
+ * the one the websites used (common/static/e2ee.js until they were removed):
+ * what they wrote stays readable.
  */
 object E2ee {
     /** Keys derived from the password: [authKey] is sent to the server, [unlockKey] never. */
@@ -22,6 +36,13 @@ object E2ee {
     private const val TAG_BITS = 128
     private val KEY_AAD = "jb-apps data key v1".toByteArray()
     private val random = SecureRandom()
+
+    /** Key derivation for new passwords: Argon2id, 64 MiB, 3 passes, 1 lane. */
+    const val KDF = "argon2id-65536-3-1"
+
+    private fun randomBytes(n: Int) = ByteArray(n).also(random::nextBytes)
+    fun newSalt(): String = toB64url(randomBytes(16))
+    fun newDataKey(): ByteArray = randomBytes(32)
 
     // ---- Encoding: base64url without padding ----
 
@@ -50,11 +71,9 @@ object E2ee {
     /** Argon2 parameters (memory in KiB, passes, lanes) from the server's "argon2id-m-t-p", checked before anything is computed. */
     internal fun argon2Params(kdf: String): Triple<Int, Int, Int> {
         val numbers = Regex("""^argon2id-(\d+)-(\d+)-(\d+)$""").find(kdf)?.groupValues?.drop(1)?.map { it.toIntOrNull() }
-        if (numbers == null || numbers.any { it == null }) throw UserError("This app is out of date. Please install the latest version.")
+        if (numbers == null || numbers.any { it == null }) throw UserError(Texts.get(R.string.error_app_out_of_date))
         val (m, t, p) = numbers.map { it!! }
-        if (m < MIN_MEMORY_KB || t < MIN_PASSES || p < 1) {
-            throw UserError("The server asked for a weaker protection of your password than this app allows. Your password wasn't sent.")
-        }
+        if (m < MIN_MEMORY_KB || t < MIN_PASSES || p < 1) throw UserError(Texts.get(R.string.error_weak_kdf))
         return Triple(m, t, p)
     }
 
@@ -82,8 +101,41 @@ object E2ee {
     private fun hmac(key: ByteArray, data: ByteArray): ByteArray =
         Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(key, "HmacSHA256")); doFinal(data) }
 
+    /** The same idea for the recovery key: it's already random, so no slow Argon2 is needed. */
+    fun recoveryKeys(recovery: ByteArray) = PasswordKeys(
+        authKey = toB64url(hkdf(recovery, "jb-apps recovery login v1")),
+        unlockKey = hkdf(recovery, "jb-apps recovery unlock v1"),
+    )
+
+    /** Lock the data key with an unlock key: base64url(iv | encrypted key). */
+    fun wrapDataKey(unlockKey: ByteArray, dataKey: ByteArray): String = toB64url(seal(unlockKey, dataKey, KEY_AAD))
+
     /** Unlock the data key. Throws if the unlock key is wrong. */
     fun unwrapDataKey(unlockKey: ByteArray, wrapped: String): ByteArray = open(unlockKey, fromB64url(wrapped), KEY_AAD)
+
+    // ---- Recovery key: 128 random bits, written as 26 characters ----
+    // Crockford base32: no I, L, O or U, so it's hard to misread or mistype.
+
+    private const val BASE32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+    /** The bytes, and how they're shown: "XXXX-XXXX-…-XX". */
+    class RecoveryKey(val bytes: ByteArray, val text: String)
+
+    fun newRecoveryKey(): RecoveryKey = recoveryKey(randomBytes(16))
+
+    internal fun recoveryKey(bytes: ByteArray): RecoveryKey {
+        val bits = bytes.joinToString("") { (it.toInt() and 0xff).toString(2).padStart(8, '0') }.padEnd(130, '0')
+        val text = (0 until 130 step 5).map { BASE32[bits.substring(it, it + 5).toInt(2)] }.joinToString("")
+        return RecoveryKey(bytes, text.chunked(4).joinToString("-"))
+    }
+
+    /** A typed recovery key (case, spaces and dashes don't matter), or null if it isn't one. */
+    fun parseRecoveryKey(text: String): ByteArray? {
+        val clean = text.uppercase().replace(Regex("[\\s-]"), "").replace('O', '0').replace(Regex("[IL]"), "1")
+        if (clean.length != 26 || clean.any { it !in BASE32 }) return null
+        val bits = clean.map { BASE32.indexOf(it).toString(2).padStart(5, '0') }.joinToString("")
+        return ByteArray(16) { bits.substring(it * 8, it * 8 + 8).toInt(2).toByte() }
+    }
 
     // ---- Data ----
 
@@ -97,7 +149,7 @@ object E2ee {
     }
 
     private fun seal(key: ByteArray, plain: ByteArray, aad: ByteArray): ByteArray {
-        val iv = ByteArray(IV_BYTES).also(random::nextBytes)
+        val iv = randomBytes(IV_BYTES)
         return iv + cipher(Cipher.ENCRYPT_MODE, key, iv, aad).doFinal(plain)
     }
 

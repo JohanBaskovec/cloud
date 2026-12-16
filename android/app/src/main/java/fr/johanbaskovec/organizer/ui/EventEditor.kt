@@ -30,19 +30,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import fr.johanbaskovec.organizer.R
 import fr.johanbaskovec.organizer.data.CalendarEvent
 import fr.johanbaskovec.organizer.data.Draft
 import fr.johanbaskovec.organizer.data.EVENT_REMINDERS
 import fr.johanbaskovec.organizer.data.MAX_EVENT_NOTES
 import fr.johanbaskovec.organizer.data.MAX_EVENT_TITLE
 import fr.johanbaskovec.organizer.data.Repeat
+import fr.johanbaskovec.organizer.data.Texts
 import fr.johanbaskovec.organizer.data.jsDay
 import fr.johanbaskovec.organizer.data.range
+import fr.johanbaskovec.organizer.data.reminderName
 import fr.johanbaskovec.organizer.data.timeName
 import java.time.DayOfWeek
 import java.time.Duration
@@ -111,33 +116,33 @@ fun EventForm(event: CalendarEvent?, initialStart: ZonedDateTime, outerError: St
         endDate = end.toLocalDate(); endTime = end.toLocalTime()
     }
 
-    /** The form as a draft, or null after showing what's wrong (the website's messages). */
+    /** The form as a draft, or null after showing what's wrong (the messages the website had). */
     fun draft(): Draft? {
         fun fail(message: String): Draft? { formError = message; return null }
         val t = title.trim()
-        if (t.isEmpty()) return fail("Please enter a title.")
+        if (t.isEmpty()) return fail(Texts.get(R.string.error_event_title))
         val start: ZonedDateTime
         val end: ZonedDateTime
         if (allDay) {
-            if (endDate < startDate) return fail("The end can't be before the start.")
+            if (endDate < startDate) return fail(Texts.get(R.string.error_end_before_start))
             start = startDate.atStartOfDay(zone)
             end = endDate.atStartOfDay(zone)
         } else {
             start = startDate.atTime(startTime).atZone(zone)
             end = endDate.atTime(endTime).atZone(zone)
-            if (end < start) return fail("The end can't be before the start.")
+            if (end < start) return fail(Texts.get(R.string.error_end_before_start))
         }
         var repeat: Repeat? = null
         if (freq.isNotEmpty() && event?.seriesId == null) {
             fun int(text: String, max: Int) = (text.trim().toDoubleOrNull()?.let { Math.round(it).toInt() }?.takeIf { it != 0 } ?: 1).coerceIn(1, max)
             repeat = Repeat(freq, int(interval, 99))
             if (freq == Repeat.WEEKLY) {
-                if (days.isEmpty()) return fail("Pick the days it repeats on.")
+                if (days.isEmpty()) return fail(Texts.get(R.string.error_pick_days))
                 repeat = repeat.copy(days = days)
             }
             if (ends == UNTIL) {
-                val last = until ?: return fail("Pick the date it repeats until.")
-                if (last < startDate) return fail("The repeat can't end before the start.")
+                val last = until ?: return fail(Texts.get(R.string.error_pick_until))
+                if (last < startDate) return fail(Texts.get(R.string.error_until_before_start))
                 repeat = repeat.copy(until = last.toString())
             }
             if (ends == COUNT) repeat = repeat.copy(count = int(count, 999))
@@ -150,46 +155,46 @@ fun EventForm(event: CalendarEvent?, initialStart: ZonedDateTime, outerError: St
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
         Arrangement.spacedBy(12.dp),
     ) {
-        Text(if (event == null) "New event" else "Edit event", style = MaterialTheme.typography.titleLarge)
+        Text(stringResource(if (event == null) R.string.new_event else R.string.edit_event), style = MaterialTheme.typography.titleLarge)
         OutlinedTextField(
-            title, { title = it.replace('\n', ' ').take(MAX_EVENT_TITLE) }, Modifier.fillMaxWidth(), label = { Text("Title") },
+            title, { title = it.replace('\n', ' ').take(MAX_EVENT_TITLE) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.title)) },
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("All day", Modifier.weight(1f))
-            Switch(allDay, { allDay = it }, Modifier.semantics { contentDescription = "All day" })
+            val allDayText = stringResource(R.string.all_day)
+            Text(allDayText, Modifier.weight(1f))
+            Switch(allDay, { allDay = it }, Modifier.semantics { contentDescription = allDayText })
         }
-        Label("Starts")
+        Label(stringResource(R.string.starts))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ picking = "start-date" }) { Text(dateLabel(startDate)) }
             if (!allDay) OutlinedButton({ picking = "start-time" }) { Text(timeName(startTime)) }
         }
-        Label("Ends")
+        Label(stringResource(R.string.ends))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ picking = "end-date" }) { Text(dateLabel(endDate)) }
             if (!allDay) OutlinedButton({ picking = "end-time" }) { Text(timeName(endTime)) }
         }
 
-        Label("Reminder")
-        val choices = EVENT_REMINDERS + listOfNotNull(reminder?.takeIf { m -> EVENT_REMINDERS.none { it.first == m } }?.let { it to "$it minutes before" })
+        Label(stringResource(R.string.reminder))
+        val choices = (EVENT_REMINDERS + listOfNotNull(reminder?.takeIf { it !in EVENT_REMINDERS })).map { it to reminderName(it, event = true) }
         Choice(choices, reminder) { reminder = it }
         if (reminder != null && allDay) {
-            Text("All-day events remind from 9:00 on their first day.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.event_reminder_from_9), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         // A changed occurrence of a series is one event: it doesn't repeat itself.
         if (event?.seriesId == null) {
-            Label("Repeat")
+            Label(stringResource(R.string.repeat))
             Choice(repeatOptions(startDate), freq) { freq = it }
             if (freq.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Every")
+                    Text(stringResource(if (freq == Repeat.WEEKLY) R.string.every_week else R.string.every))
                     OutlinedTextField(
                         interval, { interval = it.filter(Char::isDigit).take(2) }, Modifier.width(72.dp), singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
-                    val units = UNITS.getValue(freq)
-                    Text(if (interval == "1") units.first else units.second)
+                    Text(pluralStringResource(UNITS.getValue(freq), interval.toIntOrNull() ?: 1))
                 }
                 if (freq == Repeat.WEEKLY) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -203,35 +208,35 @@ fun EventForm(event: CalendarEvent?, initialStart: ZonedDateTime, outerError: St
                         }
                     }
                 }
-                Choice(listOf(NEVER to "Never ends", UNTIL to "Ends on", COUNT to "Ends after"), ends) {
+                Choice(listOf(NEVER to stringResource(R.string.never_ends), UNTIL to stringResource(R.string.ends_on), COUNT to stringResource(R.string.ends_after)), ends) {
                     ends = it
                     // A sensible first guess: three months after the start.
                     if (it == UNTIL && until == null) until = startDate.plusMonths(3)
                 }
-                if (ends == UNTIL) OutlinedButton({ picking = "until" }) { Text(until?.let(::dateLabel) ?: "Pick a date") }
+                if (ends == UNTIL) OutlinedButton({ picking = "until" }) { Text(until?.let(::dateLabel) ?: stringResource(R.string.pick_date)) }
                 if (ends == COUNT) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             count, { count = it.filter(Char::isDigit).take(3) }, Modifier.width(88.dp), singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         )
-                        Text("times")
+                        Text(pluralStringResource(R.plurals.unit_times, count.toIntOrNull() ?: 1))
                     }
                 }
             }
         }
 
         OutlinedTextField(
-            notes, { notes = it.take(MAX_EVENT_NOTES) }, Modifier.fillMaxWidth(), label = { Text("Notes") }, minLines = 3,
+            notes, { notes = it.take(MAX_EVENT_NOTES) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.notes_field)) }, minLines = 3,
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
         )
         val shownError = formError.ifEmpty { outerError }
         if (shownError.isNotEmpty()) Text(shownError, color = MaterialTheme.colorScheme.error)
 
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (event != null) TextButton(onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            if (event != null) TextButton(onDelete) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
             Spacer(Modifier.weight(1f))
-            Button({ draft()?.let(onSave) }) { Text("Save") }
+            Button({ draft()?.let(onSave) }) { Text(stringResource(R.string.save)) }
         }
     }
 
@@ -245,17 +250,17 @@ fun EventForm(event: CalendarEvent?, initialStart: ZonedDateTime, outerError: St
 }
 
 private val UNITS = mapOf(
-    Repeat.DAILY to ("day" to "days"), Repeat.WEEKLY to ("week" to "weeks"),
-    Repeat.MONTHLY to ("month" to "months"), Repeat.YEARLY to ("year" to "years"),
+    Repeat.DAILY to R.plurals.unit_day, Repeat.WEEKLY to R.plurals.unit_week,
+    Repeat.MONTHLY to R.plurals.unit_month, Repeat.YEARLY to R.plurals.unit_year,
 )
 
 /** The labels follow the start date ("Monthly on day 15"). */
 private fun repeatOptions(start: LocalDate) = listOf(
-    "" to "Does not repeat",
-    Repeat.DAILY to "Daily",
-    Repeat.WEEKLY to "Weekly",
-    Repeat.MONTHLY to "Monthly on day ${start.dayOfMonth}",
-    Repeat.YEARLY to "Yearly on ${start.format(DateTimeFormatter.ofPattern("d MMMM"))}",
+    "" to Texts.get(R.string.does_not_repeat),
+    Repeat.DAILY to Texts.get(R.string.daily),
+    Repeat.WEEKLY to Texts.get(R.string.weekly),
+    Repeat.MONTHLY to Texts.get(R.string.monthly_on, start.dayOfMonth),
+    Repeat.YEARLY to Texts.get(R.string.yearly_on, start.format(DateTimeFormatter.ofPattern("d MMMM"))),
 )
 
 private fun dateLabel(day: LocalDate): String = day.format(DateTimeFormatter.ofPattern("EEE d MMM yyyy"))

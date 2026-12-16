@@ -1,6 +1,7 @@
 package fr.johanbaskovec.organizer
 
 import android.app.Application
+import android.content.res.Configuration
 import fr.johanbaskovec.organizer.data.Account
 import fr.johanbaskovec.organizer.data.Api
 import fr.johanbaskovec.organizer.data.CalendarRepository
@@ -8,6 +9,7 @@ import fr.johanbaskovec.organizer.data.KeystoreVault
 import fr.johanbaskovec.organizer.data.LocalDb
 import fr.johanbaskovec.organizer.data.NotesRepository
 import fr.johanbaskovec.organizer.data.SessionStore
+import fr.johanbaskovec.organizer.data.Texts
 import fr.johanbaskovec.organizer.data.TodoRepository
 import fr.johanbaskovec.organizer.reminders.Reminders
 import kotlinx.coroutines.CoroutineScope
@@ -20,6 +22,11 @@ import kotlinx.coroutines.launch
 
 /** Holds the parts shared by the screens, the reminders and the background sync. */
 open class App : Application() {
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        Texts.use(resources) // the language may have changed
+    }
+
     /** For work that must finish even if the screen that started it closes. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -75,6 +82,7 @@ open class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Texts.use(resources)
         // All three now, so that logging in or out reaches each one's copy.
         listOf(repository, calendar, notes)
         account.onChange = ::updateReminders

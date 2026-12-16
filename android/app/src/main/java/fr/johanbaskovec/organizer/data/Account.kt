@@ -1,5 +1,6 @@
 package fr.johanbaskovec.organizer.data
 
+import fr.johanbaskovec.organizer.R
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,8 +20,8 @@ interface AccountData {
 }
 
 /**
- * The login, shared by the three apps as on the websites: one session (a
- * cookie the servers of all three accept) and one data key.
+ * The login, shared by the three apps: one session (a cookie the servers of
+ * all three accept) and one data key.
  */
 class Account(
     private val api: Api,
@@ -55,9 +56,38 @@ class Account(
     }
 
     suspend fun login(username: String, password: String) {
-        if (username.isBlank() || password.isEmpty()) throw UserError("Please enter a username and a password.")
+        if (username.isBlank() || password.isEmpty()) throw UserError(Texts.get(R.string.error_fill_username_password))
         open()
-        val session = withContext(Dispatchers.Default) { api.login(username.trim(), password) }
+        start(withContext(Dispatchers.Default) { api.login(username.trim(), password) })
+    }
+
+    /**
+     * A new account. [showRecoveryKey] gets its recovery key before the
+     * account opens, to show it once: it's kept nowhere.
+     */
+    suspend fun register(username: String, password: String, showRecoveryKey: (String) -> Unit) {
+        if (username.isBlank() || password.isEmpty()) throw UserError(Texts.get(R.string.error_fill_username_password))
+        open()
+        val (session, recoveryKey) = withContext(Dispatchers.Default) {
+            Passwords.check(password, username.trim())
+            api.register(username.trim(), password)
+        }
+        showRecoveryKey(recoveryKey)
+        start(session)
+    }
+
+    /** Forgotten password: a new one, with the recovery key. The data stays as it is. */
+    suspend fun recover(username: String, recoveryKey: String, newPassword: String) {
+        if (username.isBlank() || recoveryKey.isBlank() || newPassword.isEmpty()) throw UserError(Texts.get(R.string.error_fill_all))
+        open()
+        start(withContext(Dispatchers.Default) {
+            if (E2ee.parseRecoveryKey(recoveryKey) == null) throw UserError(Texts.get(R.string.error_not_a_recovery_key))
+            Passwords.check(newPassword, username.trim())
+            api.recover(username.trim(), recoveryKey, newPassword)
+        })
+    }
+
+    private suspend fun start(session: Session) {
         withContext(io) {
             lock.withLock {
                 for (store in data) store.loggedIn(session.userId)
@@ -81,7 +111,7 @@ class Account(
     /** The server no longer accepts the session (logged out in another app, or expired). */
     suspend fun sessionEnded(session: Session) {
         if (_session.value !== session) return // already handled
-        _loggedOutNotice.value = "You've been logged out. Please log in again."
+        _loggedOutNotice.value = Texts.get(R.string.logged_out_notice)
         withContext(io) { end(keepUnsent = true) }
     }
 

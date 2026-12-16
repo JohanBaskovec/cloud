@@ -85,6 +85,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.bouncycastle) // Argon2id
     implementation(libs.reorderable)
+    implementation(libs.zxcvbn) // password strength, as the websites checked it
     debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test)

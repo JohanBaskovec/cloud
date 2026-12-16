@@ -1,5 +1,6 @@
 package fr.johanbaskovec.organizer.data
 
+import fr.johanbaskovec.organizer.R
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -104,7 +105,7 @@ fun WireTodo.decrypted(key: ByteArray): Todo {
         Todo(id, s.title, s.done, s.list, s.position ?: oldPosition, s.due, s.dueTime, s.reminder, remindAt, updatedAt)
     } catch (_: Exception) {
         // Shown as unreadable (it can still be deleted) rather than silently dropped.
-        Todo(id, "Can't decrypt this todo", position = oldPosition, updatedAt = updatedAt, unreadable = true)
+        Todo(id, Texts.get(R.string.cant_decrypt_todo), position = oldPosition, updatedAt = updatedAt, unreadable = true)
     }
 }
 

@@ -62,12 +62,8 @@ data class CalendarEvent(
     val isSeries get() = repeat != null
 }
 
-/** Reminder choices: minutes before the start, as on the website. */
-val EVENT_REMINDERS: List<Pair<Int?, String>> = listOf(
-    null to "No reminder", 0 to "At start time", 5 to "5 minutes before", 10 to "10 minutes before",
-    15 to "15 minutes before", 30 to "30 minutes before", 60 to "1 hour before", 120 to "2 hours before",
-    1440 to "1 day before", 2880 to "2 days before", 10080 to "1 week before",
-)
+/** Reminder choices: minutes before the start (see [reminderName]). */
+val EVENT_REMINDERS: List<Int?> = listOf(null, 0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080)
 
 // ---- What's inside the encrypted part: {title, notes, reminder}, plus {repeat, exdates} for a series ----
 

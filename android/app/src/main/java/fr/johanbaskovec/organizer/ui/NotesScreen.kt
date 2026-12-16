@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -70,6 +71,7 @@ import fr.johanbaskovec.organizer.data.NotePatch
 import fr.johanbaskovec.organizer.data.NotesData
 import fr.johanbaskovec.organizer.data.SyncState
 import fr.johanbaskovec.organizer.data.SyncStatus
+import fr.johanbaskovec.organizer.data.Texts
 import fr.johanbaskovec.organizer.data.allTags
 import fr.johanbaskovec.organizer.data.byPinnedThenRecent
 import fr.johanbaskovec.organizer.data.hasTag
@@ -136,21 +138,21 @@ private fun NotesList(data: NotesData, account: AccountActions, snackbar: Snackb
                     if (searching) {
                         TextField(
                             query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-                            placeholder = { Text("Search notes and #tags") },
+                            placeholder = { Text(stringResource(R.string.search_notes)) },
                             colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent),
                         )
-                    } else Text("Notes", fontWeight = FontWeight.Bold)
+                    } else Text(stringResource(R.string.tab_notes), fontWeight = FontWeight.Bold)
                 },
                 actions = {
                     if (!searching) Text(account.status.short(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (searching) IconButton({ searching = false; query = "" }) { Icon(painterResource(R.drawable.ic_close), "Close search") }
-                    else IconButton({ searching = true }) { Icon(painterResource(R.drawable.ic_search), "Search") }
-                    IconButton({ menu = true }) { Icon(painterResource(R.drawable.ic_more), "Menu") }
+                    if (searching) IconButton({ searching = false; query = "" }) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.close_search)) }
+                    else IconButton({ searching = true }) { Icon(painterResource(R.drawable.ic_search), stringResource(R.string.search)) }
+                    IconButton({ menu = true }) { Icon(painterResource(R.drawable.ic_more), stringResource(R.string.menu)) }
                     DropdownMenu(menu, { menu = false }) { AccountMenuItems(account) { menu = false } }
                 },
             )
         },
-        floatingActionButton = { FloatingActionButton(onNew) { Icon(painterResource(R.drawable.ic_add), "New note") } },
+        floatingActionButton = { FloatingActionButton(onNew) { Icon(painterResource(R.drawable.ic_add), stringResource(R.string.new_note)) } },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
@@ -164,7 +166,7 @@ private fun NotesList(data: NotesData, account: AccountActions, snackbar: Snackb
             }
             if (data.loaded && shown.isEmpty()) {
                 Text(
-                    if (query.isNotBlank() || activeTag != null) "No matching notes." else "No notes yet.",
+                    stringResource(if (query.isNotBlank() || activeTag != null) R.string.no_matching_notes else R.string.no_notes),
                     Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -183,13 +185,14 @@ private fun NotesList(data: NotesData, account: AccountActions, snackbar: Snackb
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NoteRow(note: Note, activeTag: String?, onClick: () -> Unit, onTag: (String) -> Unit) {
-    val (title, snippet) = if (note.unreadable) "Can't decrypt this note" to "" else summary(note.body)
+    val (title, snippet) = if (note.unreadable) stringResource(R.string.cant_decrypt_note) to "" else summary(note.body)
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (note.conflict != null) Text("⚠ ", Modifier.semantics { contentDescription = "Conflict" }, color = MaterialTheme.colorScheme.error)
-            if (note.pinned) Icon(painterResource(R.drawable.ic_pin), "Pinned", Modifier.size(16.dp).padding(end = 4.dp), tint = MaterialTheme.colorScheme.primary)
+            val conflict = stringResource(R.string.conflict)
+            if (note.conflict != null) Text("⚠ ", Modifier.semantics { contentDescription = conflict }, color = MaterialTheme.colorScheme.error)
+            if (note.pinned) Icon(painterResource(R.drawable.ic_pin), stringResource(R.string.pinned), Modifier.size(16.dp).padding(end = 4.dp), tint = MaterialTheme.colorScheme.primary)
             Text(
-                title.ifEmpty { "New note" }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold,
+                title.ifEmpty { stringResource(R.string.new_note) }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold,
                 fontStyle = if (note.unreadable) FontStyle.Italic else null,
             )
         }
@@ -276,19 +279,19 @@ private fun NoteEditor(
                     val (label, error) = saveStatus(note, id in data.pending, status)
                     Text(label, style = MaterialTheme.typography.labelLarge, color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 },
-                navigationIcon = { IconButton(::close) { Icon(painterResource(R.drawable.ic_back), "Back to the list") } },
+                navigationIcon = { IconButton(::close) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back_to_list)) } },
                 actions = {
                     IconButton({ onPreview(!preview) }) {
-                        if (preview) Icon(painterResource(R.drawable.ic_edit), "Edit")
-                        else Icon(painterResource(R.drawable.ic_preview), "Preview")
+                        if (preview) Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.edit))
+                        else Icon(painterResource(R.drawable.ic_preview), stringResource(R.string.preview))
                     }
                     IconToggleButton(note.pinned, { edit(NotePatch(pinned = it)) }, enabled = !note.unreadable) {
                         Icon(
-                            painterResource(R.drawable.ic_pin), if (note.pinned) "Unpin" else "Pin",
+                            painterResource(R.drawable.ic_pin), stringResource(if (note.pinned) R.string.unpin else R.string.pin),
                             tint = if (note.pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    TextButton({ confirmDelete = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                    TextButton({ confirmDelete = true }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
                 },
             )
         },
@@ -298,10 +301,10 @@ private fun NoteEditor(
             if (note.conflict != null) {
                 Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text("This note was changed on another device.", color = MaterialTheme.colorScheme.onErrorContainer)
+                        Text(stringResource(R.string.note_changed_elsewhere), color = MaterialTheme.colorScheme.onErrorContainer)
                         Row {
-                            TextButton({ model.resolveConflict(id, keepMine = true) }) { Text("Keep both") }
-                            TextButton({ confirmDiscard = true }) { Text("Discard my changes") }
+                            TextButton({ model.resolveConflict(id, keepMine = true) }) { Text(stringResource(R.string.keep_both)) }
+                            TextButton({ confirmDiscard = true }) { Text(stringResource(R.string.discard_mine)) }
                         }
                     }
                 }
@@ -315,7 +318,7 @@ private fun NoteEditor(
                     InputChip(
                         false, { edit(NotePatch(tags = note.tags.filter { it != tag })) }, { Text("#$tag") },
                         Modifier.align(Alignment.CenterVertically), enabled = !note.unreadable,
-                        trailingIcon = { Icon(painterResource(R.drawable.ic_close), "Remove tag $tag", Modifier.size(16.dp)) },
+                        trailingIcon = { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.remove_tag, tag), Modifier.size(16.dp)) },
                     )
                 }
                 if (!note.unreadable) {
@@ -327,7 +330,7 @@ private fun NoteEditor(
                             else { addTags(value.substring(0, comma)); tagText = value.substring(comma + 1) }
                         },
                         Modifier.widthIn(min = 120.dp, max = 200.dp), singleLine = true,
-                        placeholder = { Text("Add a tag") },
+                        placeholder = { Text(stringResource(R.string.add_tag)) },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { addTags(tagText); tagText = "" }),
                         colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent),
@@ -336,7 +339,7 @@ private fun NoteEditor(
             }
             HorizontalDivider()
             when {
-                note.unreadable -> Text("This note can't be decrypted.", Modifier.padding(16.dp), fontStyle = FontStyle.Italic)
+                note.unreadable -> Text(stringResource(R.string.note_unreadable), Modifier.padding(16.dp), fontStyle = FontStyle.Italic)
                 preview -> MarkdownView(
                     text.text,
                     onToggle = { n -> toggleTask(text.text, n).takeIf { it != text.text }?.let { type(text.copy(text = it)) } },
@@ -344,10 +347,11 @@ private fun NoteEditor(
                 )
                 else -> {
                     Toolbar { change -> type(change(text)) }
+                    val noteText = stringResource(R.string.note_text)
                     TextField(
                         // The space on top: the copy/paste menu opens above the first line without covering the buttons.
-                        text, ::type, Modifier.fillMaxSize().padding(top = 48.dp).semantics { contentDescription = "Note text" },
-                        placeholder = { Text("Write in Markdown…") },
+                        text, ::type, Modifier.fillMaxSize().padding(top = 48.dp).semantics { contentDescription = noteText },
+                        placeholder = { Text(stringResource(R.string.write_markdown)) },
                         keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
                         colors = TextFieldDefaults.colors(
                             focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
@@ -363,38 +367,38 @@ private fun NoteEditor(
         val title = summary(note.body).first
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete \"${title.ifEmpty { "this note" }}\"?") },
+            title = { Text(stringResource(R.string.delete_list_question, title.ifEmpty { stringResource(R.string.this_note) })) },
             confirmButton = {
                 TextButton({
                     confirmDelete = false
                     model.openNote.value = null
                     if (stored != null) model.deleteNote(id) // works offline: sent with the next sync
-                }) { Text("Delete") }
+                }) { Text(stringResource(R.string.delete)) }
             },
-            dismissButton = { TextButton({ confirmDelete = false }) { Text("Cancel") } },
+            dismissButton = { TextButton({ confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
     if (confirmDiscard) {
         AlertDialog(
             onDismissRequest = { confirmDiscard = false },
-            title = { Text("Discard your changes?") },
-            text = { Text("Your changes to this note are discarded and the other version is shown.") },
-            confirmButton = { TextButton({ confirmDiscard = false; model.resolveConflict(id, keepMine = false) }) { Text("Discard") } },
-            dismissButton = { TextButton({ confirmDiscard = false }) { Text("Cancel") } },
+            title = { Text(stringResource(R.string.discard_question)) },
+            text = { Text(stringResource(R.string.discard_explained)) },
+            confirmButton = { TextButton({ confirmDiscard = false; model.resolveConflict(id, keepMine = false) }) { Text(stringResource(R.string.discard)) } },
+            dismissButton = { TextButton({ confirmDiscard = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }
 
 /** "Saved" only once the server has it; otherwise it's on this phone. The flag: shown as an error. */
 private fun saveStatus(note: Note, pending: Boolean, status: SyncStatus): Pair<String, Boolean> = when {
-    note.unreadable -> "Can't decrypt this note" to false
-    note.conflict != null -> "Not saved" to true
+    note.unreadable -> Texts.get(R.string.cant_decrypt_note) to false
+    note.conflict != null -> Texts.get(R.string.not_saved) to true
     pending -> when (status.state) {
-        SyncState.OFFLINE -> "Offline: saved on this phone" to false
-        SyncState.ERROR -> "Saved on this phone only" to true
-        else -> "Saving…" to false
+        SyncState.OFFLINE -> Texts.get(R.string.offline_saved_here) to false
+        SyncState.ERROR -> Texts.get(R.string.saved_here_only) to true
+        else -> Texts.get(R.string.saving) to false
     }
-    note.version > 0 -> "Saved" to false
+    note.version > 0 -> Texts.get(R.string.saved) to false
     else -> "" to false
 }
 
@@ -402,16 +406,16 @@ private fun saveStatus(note: Note, pending: Boolean, status: SyncStatus): Pair<S
 @Composable
 private fun Toolbar(apply: ((TextFieldValue) -> TextFieldValue) -> Unit) {
     val buttons: List<Triple<String, String, (TextFieldValue) -> TextFieldValue>> = listOf(
-        Triple("B", "Bold") { it.wrap("**", "**", "bold text") },
-        Triple("I", "Italic") { it.wrap("*", "*", "italic text") },
-        Triple("H", "Heading") { it.toggleLinePrefix("## ") },
-        Triple("•", "List") { it.toggleLinePrefix("- ") },
-        Triple("☑", "Checklist") { it.toggleLinePrefix("- [ ] ") },
-        Triple("❝", "Quote") { it.toggleLinePrefix("> ") },
-        Triple("</>", "Code") { v ->
+        Triple("B", Texts.get(R.string.bold)) { it.wrap("**", "**", Texts.get(R.string.bold_text)) },
+        Triple("I", Texts.get(R.string.italic)) { it.wrap("*", "*", Texts.get(R.string.italic_text)) },
+        Triple("H", Texts.get(R.string.heading)) { it.toggleLinePrefix("## ") },
+        Triple("•", Texts.get(R.string.list)) { it.toggleLinePrefix("- ") },
+        Triple("☑", Texts.get(R.string.checklist)) { it.toggleLinePrefix("- [ ] ") },
+        Triple("❝", Texts.get(R.string.quote)) { it.toggleLinePrefix("> ") },
+        Triple("</>", Texts.get(R.string.code)) { v ->
             if ('\n' in v.text.substring(v.selection.min, v.selection.max)) v.wrap("```\n", "\n```", "code") else v.wrap("`", "`", "code")
         },
-        Triple("🔗", "Link") { it.wrap("[", "](https://)", "link text") },
+        Triple("🔗", Texts.get(R.string.link)) { it.wrap("[", "](https://)", Texts.get(R.string.link_text)) },
     )
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
         for ((label, description, change) in buttons) {

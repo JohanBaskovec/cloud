@@ -1,6 +1,9 @@
 package fr.johanbaskovec.organizer.data
 
 import fr.johanbaskovec.organizer.BuildConfig
+import fr.johanbaskovec.organizer.R
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import okhttp3.MediaType.Companion.toMediaType
@@ -8,16 +11,14 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 /** The server can't be reached. */
-class OfflineError : Exception("You're offline. Connect to the internet and try again.")
+class OfflineError : Exception(Texts.get(R.string.error_offline))
 
 /** Not logged in (any more). */
 class AuthRequired(message: String) : Exception(message)
 
-/** The server's JSON API, the same one the website uses. Calls block: use them off the main thread. */
+/** The servers' JSON API. Calls block: use them off the main thread. */
 class Api(
     private val baseUrl: String,
     private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(40, TimeUnit.SECONDS).build(),
@@ -38,21 +39,81 @@ class Api(
     @Serializable
     private data class ErrorReply(val error: String)
 
+    @Serializable
+    private data class Register(
+        val username: String,
+        val salt: String,
+        val kdf: String,
+        @SerialName("auth_key") val authKey: String,
+        @SerialName("wrapped_key") val wrappedKey: String,
+        @SerialName("recovery_auth") val recoveryAuth: String,
+        @SerialName("recovery_wrapped_key") val recoveryWrappedKey: String,
+    )
+
+    @Serializable
+    private data class RecoverStart(val username: String, @SerialName("recovery_auth") val recoveryAuth: String)
+
+    @Serializable
+    private data class RecoveryLocked(@SerialName("recovery_wrapped_key") val recoveryWrappedKey: String)
+
+    @Serializable
+    private data class RecoverFinish(
+        val username: String,
+        @SerialName("recovery_auth") val recoveryAuth: String,
+        val salt: String,
+        val kdf: String,
+        @SerialName("auth_key") val authKey: String,
+        @SerialName("wrapped_key") val wrappedKey: String,
+    )
+
     /** The password never leaves the phone: only a key derived from it does. Takes a few seconds. */
     fun login(username: String, password: String): Session {
         val keys = json.decodeFromString<LoginKeys>(post("/prelogin", json.encodeToString(Prelogin(username)), null).first)
         val derived = E2ee.passwordKeys(password, keys.salt, keys.kdf)
-        val (body, token) = try {
-            post("/login", json.encodeToString(Login(username, derived.authKey)), null)
-        } catch (e: AuthRequired) {
-            throw UserError(e.message!!)
-        }
+        val (body, token) = post("/login", json.encodeToString(Login(username, derived.authKey)), null)
+        return session(body, token, derived.unlockKey)
+    }
+
+    /** A new account, with a new data key. Returns the session and the recovery key, to show once. */
+    fun register(username: String, password: String): Pair<Session, String> {
+        val salt = E2ee.newSalt()
+        val derived = E2ee.passwordKeys(password, salt, E2ee.KDF)
+        val dataKey = E2ee.newDataKey()
+        val recovery = E2ee.newRecoveryKey()
+        val recoveryKeys = E2ee.recoveryKeys(recovery.bytes)
+        val request = Register(
+            username, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, dataKey),
+            recoveryKeys.authKey, E2ee.wrapDataKey(recoveryKeys.unlockKey, dataKey),
+        )
+        val (body, token) = post("/register", json.encodeToString(request), null)
+        return session(body, token, derived.unlockKey) to recovery.text
+    }
+
+    /**
+     * Forgotten password: the recovery key opens the data key, which is then
+     * locked with the new password. The data itself doesn't change. Logs out
+     * the other devices.
+     */
+    fun recover(username: String, recoveryKey: String, newPassword: String): Session {
+        val bytes = E2ee.parseRecoveryKey(recoveryKey) ?: throw UserError(Texts.get(R.string.error_not_a_recovery_key))
+        val recovery = E2ee.recoveryKeys(bytes)
+        val locked = json.decodeFromString<RecoveryLocked>(
+            post("/recover/start", json.encodeToString(RecoverStart(username, recovery.authKey)), null).first)
+        val dataKey = E2ee.unwrapDataKey(recovery.unlockKey, locked.recoveryWrappedKey)
+        val salt = E2ee.newSalt()
+        val derived = E2ee.passwordKeys(newPassword, salt, E2ee.KDF)
+        val request = RecoverFinish(username, recovery.authKey, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, dataKey))
+        val (body, token) = post("/recover/finish", json.encodeToString(request), null)
+        return session(body, token, derived.unlockKey)
+    }
+
+    private fun session(body: String, token: String?, unlockKey: ByteArray): Session {
         val me = json.decodeFromString<Me>(body)
         return Session(
             userId = me.id,
             username = me.username,
-            token = token ?: throw UserError("The server didn't start a session."),
-            dataKey = E2ee.unwrapDataKey(derived.unlockKey, me.wrappedKey),
+            token = token ?: throw UserError(Texts.get(R.string.error_no_session)),
+            dataKey = E2ee.unwrapDataKey(unlockKey, me.wrappedKey),
         )
     }
 
@@ -93,13 +154,31 @@ class Api(
 
     /** Returns the answer's body, and the session token if the server set one. */
     private fun post(path: String, body: String, token: String?): Pair<String, String?> {
-        val reply = call("POST", path, body, token)
+        val reply = try {
+            call("POST", path, body, token)
+        } catch (e: AuthRequired) {
+            if (token != null) throw e
+            // Logging in or recovering: a wrong password or recovery key, not an ended session.
+            throw UserError(Texts.get(if (path.startsWith("/recover")) R.string.error_wrong_recovery else R.string.error_wrong_login))
+        }
         if (reply.ok) return reply.body to reply.token
         throw UserError(errorMessage(reply))
     }
 
-    fun errorMessage(reply: Reply): String = runCatching { json.decodeFromString<ErrorReply>(reply.body).error }
-        .getOrDefault("The server answered with an error (${reply.code}).")
+    /** The server's errors are in English: the ones a user can meet, in the app's language. */
+    fun errorMessage(reply: Reply): String {
+        val text = runCatching { json.decodeFromString<ErrorReply>(reply.body).error }.getOrNull()
+        return when {
+            reply.code == 409 && text?.contains("taken") == true -> Texts.get(R.string.error_username_taken)
+            reply.code == 400 && text?.startsWith("username must be") == true -> Texts.get(R.string.error_username_rules)
+            reply.code == 400 && text?.contains("out of date") == true -> Texts.get(R.string.error_app_out_of_date)
+            reply.code == 429 && text?.contains("15 minutes") == true -> Texts.get(R.string.error_account_locked)
+            reply.code == 429 -> Texts.get(R.string.error_too_many_requests)
+            reply.code >= 500 -> Texts.get(R.string.error_server, reply.code)
+            text != null -> text
+            else -> Texts.get(R.string.error_server, reply.code)
+        }
+    }
 
     private fun call(method: String, path: String, body: String?, token: String?, headers: Map<String, String> = emptyMap()): Reply {
         val request = Request.Builder().url("$baseUrl/api$path")
@@ -111,8 +190,7 @@ class Api(
             client.newCall(request).execute().use { response ->
                 val text = response.body.string()
                 if (response.code == 401) {
-                    val message = runCatching { json.decodeFromString<ErrorReply>(text).error }.getOrDefault("Please log in.")
-                    throw AuthRequired(message)
+                    throw AuthRequired(Texts.get(R.string.error_logged_out))
                 }
                 return Reply(response.code, text, response.header("ETag"), sessionToken(response))
             }

@@ -2,6 +2,8 @@ package fr.johanbaskovec.organizer
 
 import android.graphics.Bitmap
 import android.os.Looper
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -10,15 +12,18 @@ import fr.johanbaskovec.organizer.ui.MainActivity
 import org.junit.Assert.*
 import org.junit.Assume.assumeNotNull
 import org.junit.Before
+import org.junit.FixMethodOrder
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
 import org.robolectric.Shadows.shadowOf
 import java.io.File
 import java.time.LocalDate
 
-/** Uses the app's screens like a user; run by e2e/test_android.py (needs its server). */
+/** Uses the app's screens like a user; run by e2e/test_android.py (needs its servers), after SyncTest and its data. */
 @RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class ScreensTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
     private val app get() = ui.activity.application as TestApp
@@ -36,7 +41,8 @@ class ScreensTest {
         println("loaded ${app.repository.data.value.loaded}, session ${app.account.session.value}, ${app.repository.status.value}")
         throw e
     }
-    private fun waitForText(text: String) = waitFor(text) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitForText(text: String, substring: Boolean = false) =
+        waitFor(text) { ui.onAllNodesWithText(text, substring).fetchSemanticsNodes().isNotEmpty() }
 
     private fun shot(name: String) {
         val dir = System.getenv("SHOTS") ?: return
@@ -49,19 +55,55 @@ class ScreensTest {
         return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
     }
 
+    private val user get() = System.getenv("E2E_USER")!!
+    /** SyncTest changed it with the recovery key. */
+    private val password get() = System.getenv("E2E_NEW_PASSWORD")!!
+    private fun click(text: String) = ui.onAllNodesWithText(text).filterToOne(hasClickAction()).performScrollTo().performClick()
+
+    @Test fun `0 creates an account`() {
+        waitFor("start") { app.repository.data.value.loaded }
+        waitForText("Username")
+        click("Create an account")
+        waitForText("I already have an account")
+        val name = "e2e-android-new-${(1000..9999).random()}"
+        ui.onNodeWithText("Username").performTextInput(name)
+        ui.onNodeWithText("Password").performTextInput("abcdefghijkl")
+        click("Create an account")
+        waitForText("This password is too easy to guess.", substring = true)
+        ui.onNodeWithText("Password").performTextClearance()
+        ui.onNodeWithText("Password").performTextInput("$password, mais pas le même")
+        shot("register")
+        click("Create an account")
+        waitFor("the recovery key", 60) { app.account.session.value != null }
+        waitForText("Your recovery key")
+        val key = SemanticsMatcher("a recovery key") { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { Regex("([0-9A-Z]{4}-){6}[0-9A-Z]{2}").matches(it.text) }
+        }
+        ui.onNode(key).assertExists()
+        shot("recovery-key")
+        ui.onNodeWithText("Continue").assertIsNotEnabled()
+        ui.onNodeWithText("I have saved my recovery key").performClick()
+        ui.onNodeWithText("Continue").assertIsEnabled().performClick()
+        waitForText("Nothing to do here. Add something below.")
+        assertEquals(name, app.account.session.value!!.username)
+        ui.onNodeWithContentDescription("Menu").performClick()
+        ui.onNodeWithText("Log out", substring = true).performClick()
+        waitForText("Username")
+    }
+
     private fun login() {
         waitFor("start") { app.repository.data.value.loaded }
         if (app.account.session.value != null) return
         waitForText("Username")
-        ui.onNodeWithText("Username").performTextInput(System.getenv("E2E_USER")!!)
-        ui.onNodeWithText("Password").performTextInput(System.getenv("E2E_PASSWORD")!!)
+        ui.onNodeWithText("Username").performTextInput(user)
+        ui.onNodeWithText("Password").performTextInput(password)
         shot("login")
         ui.onAllNodesWithText("Log in").filterToOne(hasClickAction()).performClick()
         waitFor("the todos", 60) { todos.isNotEmpty() }
         waitForText("First")
     }
 
-    @Test fun `a day with the app`() {
+    @Test fun `1 a day with the app`() {
         login()
         // Add, with a date and a reminder.
         ui.onNodeWithText("What needs doing?").performTextInput("Typed on the phone")
@@ -119,7 +161,7 @@ class ScreensTest {
 
         waitFor("everything sent") { app.repository.status.value.let { it.pending == 0 && it.state == SyncState.SYNCED } }
 
-        // The calendar: the website's events and the other phone's, and a new one.
+        // The calendar: the other phones' events, and a new one.
         val events = { app.calendar.data.value.events }
         ui.onAllNodesWithText("Calendar").filterToOne(hasClickAction()).performClick()
         ui.onNodeWithContentDescription("Menu").performClick()
@@ -166,5 +208,19 @@ class ScreensTest {
         waitForText("Username")
         assertEquals(0, todos.size)
         assertEquals(listOf(0, 0), listOf(app.calendar.data.value.events.size, app.notes.data.value.notes.size))
+    }
+
+    @Test fun `2 forgotten password`() {
+        waitFor("start") { app.repository.data.value.loaded }
+        waitForText("Username")
+        click("Forgot your password?")
+        waitForText("Recovery key")
+        ui.onNodeWithText("Username").performTextInput(user)
+        ui.onNodeWithText("Recovery key").performTextInput(File(System.getenv("E2E_RECOVERY_FILE")!!).readText())
+        ui.onNodeWithText("New password").performTextInput(password)
+        shot("recover")
+        click("Set the new password")
+        waitFor("the todos", 60) { todos.any { it.title == "Typed on the phone" } }
+        assertEquals(user, app.account.session.value!!.username)
     }
 }

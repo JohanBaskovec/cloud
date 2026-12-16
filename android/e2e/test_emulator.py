@@ -6,7 +6,8 @@ Usage: python -I android/e2e/test_emulator.py final.apk local.apk   (from the re
 final.apk: "Organizer dev" as it will be published; it must open and show the login.
 local.apk: the same, built for the local servers started here (after `cargo build`):
     ./gradlew assembleDev -PtodoUrl=http://localhost:3971 -PcalendarUrl=http://localhost:3972 -PnotesUrl=http://localhost:3973
-    It logs in, syncs both ways and keeps its data when it's closed.
+    It creates an account, syncs, gets it all back after its data is wiped, and
+    keeps its data when it's closed.
 Both unsigned: they get a key made for this run.
 """
 
@@ -21,13 +22,11 @@ import tempfile
 import time
 import urllib.request
 
-from playwright.sync_api import expect, sync_playwright
-
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SDK = pathlib.Path(os.environ.get("ANDROID_HOME", "/opt/android-sdk"))
 APP = "fr.johanbaskovec.organizer.dev"
 PORTS = {"todo": 3971, "calendar": 3972, "notes": 3973}  # todo first: it creates the accounts database
-USER, PASSWORD = f"e2e-emulator-{secrets.token_hex(3)}", "plume-ostrich-radar-7"
+USER, PASSWORD = f"e2e-emulator-{secrets.token_hex(3)}", "plume ostrich radar lantern"
 PATIENCE = 180  # seconds; without hardware virtualization everything is slow
 
 
@@ -52,12 +51,12 @@ def screen():
     return found
 
 
-def wait_for(text):
-    """Waits until it's on the screen and returns where."""
+def wait_for(text, last=False):
+    """Waits until it's on the screen and returns where (the last place if it's there more than once)."""
     end = time.monotonic() + PATIENCE
     while True:
         seen = screen()
-        for found, x, y in seen:
+        for found, x, y in reversed(seen) if last else seen:
             if found == text:
                 return x, y
         for found, x, y in seen:  # "… isn't responding", left from a slow start of Android itself
@@ -68,8 +67,8 @@ def wait_for(text):
         time.sleep(1)
 
 
-def tap(text):
-    x, y = wait_for(text)
+def tap(text, last=False):
+    x, y = wait_for(text, last)
     adb("shell", "input", "tap", str(x), str(y))
     time.sleep(1)
 
@@ -99,7 +98,15 @@ def sign(apk, key, to):
     return to
 
 
-with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
+def log_in():
+    tap("Username")
+    type_text(USER)
+    tap("Password")
+    type_text(PASSWORD)
+    adb("shell", "input", "keyevent", "ENTER")
+
+
+with tempfile.TemporaryDirectory() as tmp:
     key = f"{tmp}/key.jks"
     subprocess.run(["keytool", "-genkeypair", "-keystore", key, "-storetype", "PKCS12", "-storepass", "for-this-run",
                     "-alias", "test", "-keyalg", "RSA", "-validity", "2", "-dname", "CN=Test"], check=True, capture_output=True)
@@ -110,7 +117,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
 
     install(final)
     open_app()
-    wait_for("Log in with the same account as on the websites.")
+    wait_for("Forgot your password?")
     assert not crashes(), crashes()
     step("the app to publish installs and opens")
 
@@ -128,57 +135,39 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
                     time.sleep(0.1)
             adb("reverse", f"tcp:{port}", f"tcp:{port}")  # the emulator's localhost
 
-        browser = p.chromium.launch(executable_path="/usr/bin/chromium")
-        page = browser.new_page()
-        page.goto(f"http://localhost:{PORTS['todo']}")
-        page.fill("[name=username]", USER)
-        page.fill("[name=password]", PASSWORD)
-        page.get_by_role("button", name="Create account").click()
-        page.check("[name=saved]", timeout=30_000)
-        page.get_by_role("button", name="Continue").click()
-        page.fill("#new-todo [name=title]", "From the website")
-        page.press("#new-todo [name=title]", "Enter")
-        page.click("#menu-button")
-        page.click("#sync-now")
-        page.click("#menu-close")
-        page.wait_for_timeout(1500)
-        expect(page.locator("#sync-status")).to_have_text("")
-        notes = browser.new_page()
-        notes.goto(f"http://localhost:{PORTS['notes']}")
-        notes.fill("[name=username]", USER)
-        notes.fill("[name=password]", PASSWORD)
-        notes.get_by_role("button", name="Log in", exact=True).click()
-        notes.click("#new-note", timeout=30_000)
-        notes.fill("#editor", "A note from the website")
-        expect(notes.locator("#save-status")).to_have_text("Saved", timeout=15_000)
-        step("an account with a todo and a note, made on the websites")
-
         install(local)
         open_app()
-        tap("Username")
-        type_text(USER)
-        tap("Password")
-        type_text(PASSWORD)
-        adb("shell", "input", "keyevent", "ENTER")
-        wait_for("From the website")
-        step("the app logs in and shows the website's todo")
+        tap("Create an account")
+        wait_for("I already have an account")
+        log_in()  # the same fields
+        tap("Create an account", last=True)  # the button, below the title
+        tap("I have saved my recovery key")
+        tap("Continue")
+        wait_for("Nothing to do here. Add something below.")
+        step("the app creates an account and shows its recovery key")
 
         tap("What needs doing?")
         type_text("From the app")
         tap("Add")
         wait_for("From the app")
-        end = time.monotonic() + PATIENCE
-        while page.locator("#todos .title", has_text="From the app").count() == 0:
-            assert time.monotonic() < end, "the app's todo didn't reach the website"
-            page.reload()
-            page.wait_for_timeout(2000)
-        step("the website gets the app's todo")
-
+        tap("Notes")
+        tap("New note")
+        tap("Note text")
+        type_text("A note from the app")
+        wait_for("Saved")
+        tap("Back to the list")
+        wait_for("A note from the app")
         tap("Calendar")
         wait_for("Today")
+        step("a todo and a note, the calendar opens")
+
+        adb("shell", "pm", "clear", APP)  # as a new phone
+        open_app()
+        log_in()
+        wait_for("From the app")
         tap("Notes")
-        wait_for("A note from the website")
-        step("the calendar and notes open, with the website's note")
+        wait_for("A note from the app")
+        step("wiped and logged in again: the servers had it all")
 
         adb("shell", "am", "force-stop", APP)
         adb("reverse", "--remove-all")  # no server: what's on the screen is what the app kept

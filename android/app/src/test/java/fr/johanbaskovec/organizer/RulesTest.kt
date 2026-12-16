@@ -1,16 +1,20 @@
 package fr.johanbaskovec.organizer
 
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import fr.johanbaskovec.organizer.data.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
-import java.util.Locale
 
-/** The rules shared with the website: encryption, dates, order. */
+/** The rules the website had too (its data stays readable): encryption, dates, order. In English; see LanguageTest. */
+@RunWith(AndroidJUnit4::class)
+@Config(qualifiers = "en-rGB") // a 24-hour clock
 class RulesTest {
     private val paris = ZoneId.of("Europe/Paris")
     private fun todo(id: String, position: Double = 0.0, done: Boolean = false, due: String? = null, time: String? = null, reminder: Int? = null) =
@@ -27,6 +31,42 @@ class RulesTest {
             val error = runCatching { E2ee.argon2Params(unknown) }.exceptionOrNull()
             assertTrue("$unknown: $error", error is UserError && error.message!!.contains("out of date"))
         }
+    }
+
+    @Test fun `recovery keys - written and typed as on the website`() {
+        val bytes = ByteArray(16) { (it * 17).toByte() }
+        val key = E2ee.recoveryKey(bytes)
+        assertTrue(key.text, Regex("([0-9A-Z]{4}-){6}[0-9A-Z]{2}").matches(key.text))
+        assertArrayEquals(bytes, E2ee.parseRecoveryKey(key.text))
+        assertArrayEquals(bytes, E2ee.parseRecoveryKey(" " + key.text.lowercase().replace("-", " ") + "\n"))
+        assertNull(E2ee.parseRecoveryKey(key.text.dropLast(1)))
+        assertNull(E2ee.parseRecoveryKey(key.text.dropLast(1) + "U"))
+        // Read as the website read it: O is 0, I and L are 1. Expected values from common/static/e2ee.js.
+        assertArrayEquals(
+            intArrayOf(0, 68, 50, 20, 199, 66, 84, 182, 53, 207, 132, 101, 58, 86, 215, 198).map { it.toByte() }.toByteArray(),
+            E2ee.parseRecoveryKey("O123-4567-89ab-cdef-ghjk-mnpq-rs"),
+        )
+        assertNotEquals(key.text, E2ee.newRecoveryKey().text)
+    }
+
+    @Test fun `a recovery key made on the website still unlocks the data`() {
+        // From common/static/e2ee.js: recoveryKeys(), and wrapDataKey() of a data key of 32 sevens.
+        val keys = E2ee.recoveryKeys(ByteArray(16) { (it * 17).toByte() })
+        assertEquals("V0VREC0MKJd_X3Y_JNOIn72b6PBlbeM44D7oj4-zE30", keys.authKey)
+        val wrapped = "5VM_ydt7P_uSMUCxkFyb6gg2RzhZnm6ree6VkLVzUGr0zOUhkmBRCh4Shh1cbJ-CgTvH-XP1UqxAuNmx"
+        assertArrayEquals(ByteArray(32) { 7 }, E2ee.unwrapDataKey(keys.unlockKey, wrapped))
+        // And the other way round.
+        val dataKey = E2ee.newDataKey()
+        assertArrayEquals(dataKey, E2ee.unwrapDataKey(keys.unlockKey, E2ee.wrapDataKey(keys.unlockKey, dataKey)))
+        assertThrows(Exception::class.java) { E2ee.unwrapDataKey(E2ee.recoveryKeys(ByteArray(16)).unlockKey, wrapped) }
+    }
+
+    @Test fun `passwords - long and hard to guess`() {
+        fun error(password: String) = runCatching { Passwords.check(password, "camille") }.exceptionOrNull()?.message
+        assertTrue(error("short")!!.contains("12 characters"))
+        assertTrue(error("camille12345678")!!.contains("too easy to guess"))
+        assertTrue(error("passwordpassword")!!.contains("too easy to guess"))
+        assertNull(error("correct horse battery staple"))
     }
 
     @Test fun `encryption round trip, bound to its record`() {
@@ -66,7 +106,6 @@ class RulesTest {
     }
 
     @Test fun `due labels`() {
-        Locale.setDefault(Locale.FRANCE)
         val now = ZonedDateTime.of(2026, 12, 15, 13, 0, 0, 0, paris) // a Tuesday
         fun label(due: String, time: String? = null, done: Boolean = false) = todo("a", due = due, time = time, done = done).dueLabel(now)
         assertEquals(DueLabel("Today 14:30", DueState.TODAY), label("2026-12-15", "14:30"))
@@ -77,8 +116,8 @@ class RulesTest {
         assertEquals(DueLabel("Overdue · Yesterday", DueState.OVERDUE), label("2026-12-14"))
         assertEquals(DueLabel("Yesterday", DueState.LATER), label("2026-12-14", done = true))
         assertEquals("Tomorrow", label("2026-12-16")!!.text)
-        assertEquals("vendredi", label("2026-12-18")!!.text)
-        assertEquals("4 janv. 2027", label("2027-01-04")!!.text)
+        assertEquals("Friday", label("2026-12-18")!!.text)
+        assertEquals("4 Jan 2027", label("2027-01-04")!!.text)
     }
 
     @Test fun `order, and moving a todo`() {
