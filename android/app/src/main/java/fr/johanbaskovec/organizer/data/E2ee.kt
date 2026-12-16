@@ -39,14 +39,32 @@ object E2ee {
         )
     }
 
+    /**
+     * The least Argon2 work accepted: the account's parameters come from the
+     * server, and a server taken over could ask for almost none, to then guess
+     * the password quickly from the login key this app sends. 64 MiB, 3 passes.
+     */
+    private const val MIN_MEMORY_KB = 65_536
+    private const val MIN_PASSES = 3
+
+    /** Argon2 parameters (memory in KiB, passes, lanes) from the server's "argon2id-m-t-p", checked before anything is computed. */
+    internal fun argon2Params(kdf: String): Triple<Int, Int, Int> {
+        val numbers = Regex("""^argon2id-(\d+)-(\d+)-(\d+)$""").find(kdf)?.groupValues?.drop(1)?.map { it.toIntOrNull() }
+        if (numbers == null || numbers.any { it == null }) throw UserError("This app is out of date. Please install the latest version.")
+        val (m, t, p) = numbers.map { it!! }
+        if (m < MIN_MEMORY_KB || t < MIN_PASSES || p < 1) {
+            throw UserError("The server asked for a weaker protection of your password than this app allows. Your password wasn't sent.")
+        }
+        return Triple(m, t, p)
+    }
+
     private fun masterKey(password: String, salt: ByteArray, kdf: String): ByteArray {
-        val (m, t, p) = Regex("""^argon2id-(\d+)-(\d+)-(\d+)$""").find(kdf)?.destructured
-            ?: throw UserError("This app is out of date. Please install the latest version.")
+        val (m, t, p) = argon2Params(kdf)
         val generator = Argon2BytesGenerator()
         generator.init(
             Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
                 .withVersion(Argon2Parameters.ARGON2_VERSION_13)
-                .withMemoryAsKB(m.toInt()).withIterations(t.toInt()).withParallelism(p.toInt())
+                .withMemoryAsKB(m).withIterations(t).withParallelism(p)
                 .withSalt(salt)
                 .build()
         )

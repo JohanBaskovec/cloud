@@ -16,6 +16,19 @@ class RulesTest {
     private fun todo(id: String, position: Double = 0.0, done: Boolean = false, due: String? = null, time: String? = null, reminder: Int? = null) =
         Todo(id, id, done, position = position, due = due, dueTime = time, reminder = reminder)
 
+    @Test fun `the server can't ask for weak Argon2 parameters`() {
+        assertEquals(Triple(65536, 3, 1), E2ee.argon2Params("argon2id-65536-3-1"))
+        assertEquals(Triple(262144, 4, 2), E2ee.argon2Params("argon2id-262144-4-2")) // stronger is fine
+        for (weak in listOf("argon2id-8-1-1", "argon2id-65535-3-1", "argon2id-65536-2-1", "argon2id-65536-3-0")) {
+            val error = runCatching { E2ee.passwordKeys("a password", "c29tZXNhbHRzb21lc2FsdA", weak) }.exceptionOrNull()
+            assertTrue("$weak: $error", error is UserError && error.message!!.contains("weaker protection"))
+        }
+        for (unknown in listOf("pbkdf2-sha256-600000", "argon2id-99999999999-3-1", "argon2id-65536-3")) {
+            val error = runCatching { E2ee.argon2Params(unknown) }.exceptionOrNull()
+            assertTrue("$unknown: $error", error is UserError && error.message!!.contains("out of date"))
+        }
+    }
+
     @Test fun `encryption round trip, bound to its record`() {
         val key = ByteArray(32) { it.toByte() }
         val sealed = E2ee.encrypt(key, "été 🏖", "todo:1")

@@ -73,11 +73,29 @@ function argon2id(password, salt, m, t, p) {
   });
 }
 
+/// The least Argon2 work accepted: the account's parameters come from the
+/// server, and a server taken over could ask for almost none, to then guess the
+/// password quickly from the login key. (A server taken over could also change
+/// this page; the Android app, whose code doesn't come from the server, has the
+/// same check.) 64 MiB, 3 passes.
+const MIN_MEMORY_KB = 65536;
+const MIN_PASSES = 3;
+
+/// Argon2 parameters [memory in KiB, passes, lanes] from the server's
+/// "argon2id-m-t-p", checked before anything is computed.
+export function argon2Params(kdf) {
+  const match = /^argon2id-(\d+)-(\d+)-(\d+)$/.exec(kdf);
+  if (!match) throw new Error("This page is out of date. Please reload it.");
+  const [m, t, p] = match.slice(1).map(Number);
+  if (m < MIN_MEMORY_KB || t < MIN_PASSES || p < 1) {
+    throw new Error("The server asked for a weaker protection of your password than this page allows. Your password wasn't sent.");
+  }
+  return [m, t, p];
+}
+
 async function masterKey(password, salt, kdf) {
-  const pw = enc.encode(password.normalize("NFC"));
-  const params = /^argon2id-(\d+)-(\d+)-(\d+)$/.exec(kdf);
-  if (!params) throw new Error("This page is out of date. Please reload it.");
-  return argon2id(pw, salt, Number(params[1]), Number(params[2]), Number(params[3]));
+  const [m, t, p] = argon2Params(kdf);
+  return argon2id(enc.encode(password.normalize("NFC")), salt, m, t, p);
 }
 
 /// Login key (base64url, for the server) and unlock key (CryptoKey, stays here).

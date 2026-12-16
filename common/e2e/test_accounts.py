@@ -121,6 +121,18 @@ with sync_playwright() as p:
     expect(page2.locator("#todo-view")).to_contain_text("argon secret", timeout=20_000)
     step("new account uses Argon2id; logging in on another device decrypts its data")
 
+    # ---- A server asking for weak Argon2 parameters gets nothing ----
+    # (as a server taken over could, to guess the password from the login key)
+    page = new_page(browser)
+    page.route("**/api/prelogin", lambda route: route.fulfill(
+        json={"salt": db("SELECT salt FROM users WHERE username = ?", alice)[0][0], "kdf": "argon2id-8-1-1"}))
+    logins = []
+    page.on("request", lambda r: "/api/login" in r.url and logins.append(r))
+    fill(page, alice, PASSWORD, "Log in")
+    expect(page.locator("#auth-view .error")).to_contain_text("weaker protection of your password", timeout=20_000)
+    assert not logins, "the login key was sent"
+    step("weak Argon2 parameters from the server are refused before anything is sent")
+
     # ---- Too many failed logins lock the account for a while ----
     (salt,) = db("SELECT salt FROM users WHERE username = ?", alice)[0]
     for i in range(10):
