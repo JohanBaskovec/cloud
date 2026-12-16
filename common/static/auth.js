@@ -31,27 +31,7 @@ export async function login(username, password) {
   const me = await api("POST", "/login", { username, auth_key: authKey });
   const key = await e2ee.unwrapDataKey(unlockKey, me.wrapped_key);
   await e2ee.saveSession(me, key);
-  if (me.kdf !== e2ee.KDF) await upgradeKdf(me, password, authKey, unlockKey);
   return { me, key };
-}
-
-/// Accounts made before Argon2: same password and data key, keys derived the
-/// new way. If it fails (offline...), it's simply tried again next time.
-async function upgradeKdf(me, password, authKey, unlockKey) {
-  try {
-    const dataKey = await e2ee.unwrapDataKey(unlockKey, me.wrapped_key, true);
-    const salt = e2ee.newSalt();
-    const fresh = await e2ee.passwordKeys(password, salt, e2ee.KDF);
-    await api("POST", "/kdf-upgrade", {
-      auth_key: authKey,
-      salt,
-      kdf: e2ee.KDF,
-      new_auth_key: fresh.authKey,
-      wrapped_key: await e2ee.wrapDataKey(fresh.unlockKey, dataKey),
-    });
-  } catch (err) {
-    console.warn("Switching to Argon2 failed, will retry at the next login:", err.message);
-  }
 }
 
 // ---- Password strength ----
@@ -111,7 +91,7 @@ export async function register(username, password) {
 
 /// Logged in (e.g. via another app) but this device doesn't have the key yet.
 export async function unlock(me, password) {
-  const { authKey, unlockKey } = await e2ee.passwordKeys(password, me.salt, me.kdf);
+  const { unlockKey } = await e2ee.passwordKeys(password, me.salt, me.kdf);
   let key;
   try {
     key = await e2ee.unwrapDataKey(unlockKey, me.wrapped_key);
@@ -119,7 +99,6 @@ export async function unlock(me, password) {
     throw new Error("Wrong password.");
   }
   await e2ee.saveSession(me, key);
-  if (me.kdf !== e2ee.KDF) await upgradeKdf(me, password, authKey, unlockKey);
   return { me, key };
 }
 

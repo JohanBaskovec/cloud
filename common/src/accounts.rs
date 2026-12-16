@@ -13,8 +13,7 @@
 //! forgotten password.
 //!
 //! The browser derives the keys with Argon2id (memory-hard, so password
-//! guessing is expensive even on graphics cards). Accounts created before used
-//! PBKDF2 and are switched over at their next login (`/kdf-upgrade`).
+//! guessing is expensive even on graphics cards).
 //! Logins are limited per account (`MAX_FAILED_LOGINS`) on top of nginx's
 //! per-IP limit, so guessing from many addresses doesn't help either.
 
@@ -56,8 +55,6 @@ const WRAPPED_KEY_LEN: usize = 12 + 32 + 16; // IV + AES-256 key + GCM tag
 
 /// Key derivation, as named in e2ee.js: Argon2id with 64 MiB, 3 passes, 1 lane.
 pub const KDF: &str = "argon2id-65536-3-1";
-/// What accounts created before Argon2 use, until their next login.
-const KDF_LEGACY: &str = "pbkdf2-sha256-600000";
 
 /// After this many failed logins within `FAILED_LOGIN_WINDOW` seconds, the
 /// account refuses logins (even correct ones) until the window has passed.
@@ -167,7 +164,6 @@ where
         .route("/me", get(me))
         .route("/recover/start", post(recover_start))
         .route("/recover/finish", post(recover_finish))
-        .route("/kdf-upgrade", post(kdf_upgrade))
 }
 
 /// Returned after login and by `/me`: everything a device needs to unlock the
@@ -245,7 +241,7 @@ async fn prelogin(
 struct Register {
     username: String,
     salt: String,
-    /// Missing from pages loaded before Argon2 (they used PBKDF2).
+    /// Missing from pages loaded before Argon2: they're asked to reload (`check_kdf`).
     #[serde(default)]
     kdf: String,
     auth_key: String,
@@ -471,60 +467,6 @@ async fn recover_finish(
     let jar = start_session(&accounts, jar, user.id).await?;
     let me = Me { id: user.id, username: user.username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key };
     Ok((jar, Json(me)))
-}
-
-#[derive(Deserialize)]
-struct KdfUpgrade {
-    /// The login key derived the old way, to prove the password is known (a
-    /// stolen session cookie alone must not be able to replace it).
-    auth_key: String,
-    salt: String,
-    kdf: String,
-    new_auth_key: String,
-    wrapped_key: String,
-}
-
-/// Switch an account from PBKDF2 to Argon2id, right after logging in with the
-/// password: same password and data key, new salt, login key and wrapped key.
-async fn kdf_upgrade(
-    State(accounts): State<Accounts>,
-    user: AuthUser,
-    Json(req): Json<KdfUpgrade>,
-) -> Result<Json<Me>, AppError> {
-    check_kdf(&req.kdf)?;
-    check_b64("salt", &req.salt, SALT_LEN)?;
-    check_b64("new_auth_key", &req.new_auth_key, AUTH_KEY_LEN)?;
-    check_b64("wrapped_key", &req.wrapped_key, WRAPPED_KEY_LEN)?;
-    let (auth_hash, kdf): (String, String) = sqlx::query_as("SELECT auth_hash, kdf FROM users WHERE id = ?")
-        .bind(user.id)
-        .fetch_one(&accounts.0.db)
-        .await?;
-    if kdf != KDF_LEGACY {
-        return Err(AppError::Conflict("already upgraded".into()));
-    }
-    count_login_attempt(&accounts, user.id).await?;
-    if !verify_secret(req.auth_key, auth_hash).await? {
-        return Err(AppError::InvalidCredentials);
-    }
-    login_succeeded(&accounts, user.id).await?;
-    let new_hash = hash_secret(req.new_auth_key).await?;
-    // Only if nothing changed meanwhile (e.g. another app upgrading at once).
-    let updated = sqlx::query(
-        "UPDATE users SET auth_hash = ?, salt = ?, kdf = ?, wrapped_key = ? WHERE id = ? AND kdf = ?",
-    )
-    .bind(&new_hash)
-    .bind(&req.salt)
-    .bind(KDF)
-    .bind(&req.wrapped_key)
-    .bind(user.id)
-    .bind(KDF_LEGACY)
-    .execute(&accounts.0.db)
-    .await?;
-    if updated.rows_affected() == 0 {
-        return Err(AppError::Conflict("already upgraded".into()));
-    }
-    tracing::info!("user {} switched to {KDF}", user.id);
-    Ok(Json(Me { id: user.id, username: user.username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key }))
 }
 
 // ---- Helpers ----

@@ -6,8 +6,7 @@
 //
 //   Argon2id needs a lot of memory (64 MiB), which makes guessing passwords
 //   slow even on graphics cards. It runs in argon2-worker.js (WebAssembly).
-//   Accounts made before used PBKDF2 ("pbkdf2-sha256-600000"); they switch at
-//   their next login (auth.js). The server tells which one an account uses.
+//   The server tells the parameters an account uses ("kdf").
 //
 //   data key: random AES-256 key that encrypts the user's data. The server
 //   stores it only locked ("wrapped") by the unlock key, and by the recovery
@@ -21,7 +20,6 @@ const dec = new TextDecoder();
 
 /// Key derivation for new passwords: Argon2id, 64 MiB, 3 passes, 1 lane.
 export const KDF = "argon2id-65536-3-1";
-const KDF_LEGACY = "pbkdf2-sha256-600000";
 
 // ---- Encoding ----
 
@@ -77,10 +75,6 @@ function argon2id(password, salt, m, t, p) {
 
 async function masterKey(password, salt, kdf) {
   const pw = enc.encode(password.normalize("NFC"));
-  if (kdf === KDF_LEGACY) {
-    const key = await crypto.subtle.importKey("raw", pw, "PBKDF2", false, ["deriveBits"]);
-    return crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 600_000 }, key, 256);
-  }
   const params = /^argon2id-(\d+)-(\d+)-(\d+)$/.exec(kdf);
   if (!params) throw new Error("This page is out of date. Please reload it.");
   return argon2id(pw, salt, Number(params[1]), Number(params[2]), Number(params[3]));
@@ -97,7 +91,7 @@ export async function passwordKeys(password, salt, kdf) {
   };
 }
 
-/// Same idea for the recovery key (already random, so no slow PBKDF2 needed).
+/// Same idea for the recovery key (already random, so no slow Argon2 needed).
 export async function recoveryKeys(recoveryBytes) {
   const base = await hkdf(recoveryBytes);
   return {

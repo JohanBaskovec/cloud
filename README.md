@@ -40,9 +40,7 @@ reminders (and later, maybe, show free/busy).
   the device. The password itself is never sent. Argon2id needs a lot of
   memory, so guessing passwords from a stolen database is slow even on
   graphics cards. It runs as WebAssembly in a worker (`common/static/argon2.wasm`,
-  built from `argon2-wasm/`, RustCrypto's `argon2` crate). Accounts made
-  before used PBKDF2-SHA256 (600 000 iterations); they switch at their next
-  login (`/api/kdf-upgrade`, same password and data key).
+  built from `argon2-wasm/`, RustCrypto's `argon2` crate).
 - **New passwords** must have 12+ characters and resist about 10^10 guesses
   according to zxcvbn (`common/static/zxcvbn.js`, loaded only on the
   registration and reset screens).

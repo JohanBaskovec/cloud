@@ -90,7 +90,7 @@ the order is unchanged) and write the full format at the next edit.
 All under `/api`, JSON in/out, session via the shared HttpOnly cookie `session`.
 
 Accounts (shared, see `common/src/accounts.rs`): `/prelogin`, `/register`,
-`/login`, `/logout`, `/me`, `/recover/start`, `/recover/finish`, `/kdf-upgrade`.
+`/login`, `/logout`, `/me`, `/recover/start`, `/recover/finish`.
 
 | Method | Path               | Body / notes                                                   |
 |--------|--------------------|----------------------------------------------------------------|
