@@ -1,8 +1,8 @@
 # The Android app for the phone, built from main and signed with the release
 # key, which only GitHub has (the secrets of the "release" environment). Started
-# by hand (Actions > Android release > Run workflow, also in GitHub's phone
-# app); the signing waits for the owner's approval. The APK is then in the
-# repository's Releases. See android/README.md.
+# by hand on github.com (Actions > Android release > Run workflow, also from
+# a phone's browser); the signing waits for the owner's approval. The APK is
+# then in the repository's Releases. See android/README.md.
 name: Android release
 
 on: workflow_dispatch

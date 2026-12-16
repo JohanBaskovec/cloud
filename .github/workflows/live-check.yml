@@ -1,7 +1,7 @@
 # Every hour, from outside the server: do the live sites serve exactly the
 # pages and scripts of a commit of main? If someone took over the server and
-# changed them, this run fails and GitHub sends an e-mail (and a notification
-# in its app). See scripts/check-live.py for what it can't see.
+# changed them, this run fails and GitHub sends an e-mail. See
+# scripts/check-live.py for what it can't see.
 name: Live sites check
 
 on:

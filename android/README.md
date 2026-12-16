@@ -68,7 +68,7 @@ computer: someone who took over the server can't make an app that the phone
 accepts as an update.
 
 1. Merge `dev` into `main` (it was tested on `dev`).
-2. On GitHub (also in its phone app): Actions > **Android release** > Run
+2. On github.com (also in a phone's browser): Actions > **Android release** > Run
    workflow, on `main`. It builds the app, numbered by itself (`0.3`, `0.4`…),
    then waits.
 3. Approve it ("Review deployments"). It signs the app and publishes it in the
