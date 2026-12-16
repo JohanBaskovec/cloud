@@ -7,8 +7,7 @@ side by side.
 
 - **Account:** one login for the three apps, as on the websites; logging out
   logs out of all three. The app only logs in: creating an account and
-  resetting a password are done on a website. An account that still has the
-  old PBKDF2 key must log in on a website once first.
+  resetting a password are done on a website.
 - **Calendar:** month view or a list of the next three months; events, all-day
   events, repeating events (daily, weekly on chosen days, monthly, yearly;
   until a date or a number of times), and changing or deleting "this event",

@@ -1,6 +1,5 @@
-"""Browser test for the shared accounts: Argon2 key derivation, the switch of
-old PBKDF2 accounts to it, weak passwords, the per-account login limit and
-the security headers. Runs against a local copy (scripts/test-local.sh): it
+"""Browser test for the shared accounts: Argon2 key derivation, weak
+passwords, the per-account login limit and the security headers. Runs against a local copy (scripts/test-local.sh): it
 edits the accounts database directly (ACCOUNTS_DB).
 
 Usage: ACCOUNTS_DB=/path/accounts.db [BROWSER=firefox] python test_accounts.py http://localhost:3900
@@ -11,7 +10,6 @@ import json
 import os
 import secrets
 import sqlite3
-import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -22,7 +20,7 @@ BASE = sys.argv[1]
 DB = os.environ["ACCOUNTS_DB"]
 SUFFIX = secrets.token_hex(3)
 PASSWORD = "plume ostrich radar lantern"
-KDF, LEGACY = "argon2id-65536-3-1", "pbkdf2-sha256-600000"
+KDF = "argon2id-65536-3-1"
 problems = []
 
 
@@ -122,40 +120,6 @@ with sync_playwright() as p:
     fill(page2, alice, PASSWORD, "Log in")
     expect(page2.locator("#todo-view")).to_contain_text("argon secret", timeout=20_000)
     step("new account uses Argon2id; logging in on another device decrypts its data")
-
-    # ---- An old PBKDF2 account switches to Argon2id at login ----
-    # Make one: register, then lock the same data key with PBKDF2 keys, as
-    # accounts made before Argon2 have (the recovery key gives the data key).
-    carol = f"e2e-legacy-{SUFFIX}"
-    page = new_page(browser)
-    recovery = register(page, carol)
-    add_todo(page, "legacy secret")
-    (recovery_wrapped,) = db("SELECT recovery_wrapped_key FROM users WHERE username = ?", carol)[0]
-    legacy = page.evaluate("""async ([password, recoveryText, recoveryWrapped, kdf]) => {
-        const e2ee = await import("/e2ee.js");
-        const rec = await e2ee.recoveryKeys(e2ee.parseRecoveryKey(recoveryText));
-        const dataKey = await e2ee.unwrapDataKey(rec.unlockKey, recoveryWrapped, true);
-        const salt = e2ee.newSalt();
-        const keys = await e2ee.passwordKeys(password, salt, kdf);
-        return { salt, authKey: keys.authKey, wrapped: await e2ee.wrapDataKey(keys.unlockKey, dataKey) };
-    }""", [PASSWORD, recovery, recovery_wrapped, LEGACY])
-    auth_hash = subprocess.run(["argon2", secrets.token_hex(8), "-id", "-t", "2", "-k", "19456", "-p", "1", "-e"],
-                               input=legacy["authKey"].encode(), capture_output=True, check=True).stdout.decode().strip()
-    db("UPDATE users SET kdf = ?, salt = ?, wrapped_key = ?, auth_hash = ? WHERE username = ?",
-       LEGACY, legacy["salt"], legacy["wrapped"], auth_hash, carol)
-    page = new_page(browser)
-    fill(page, carol, PASSWORD, "Log in")
-    expect(page.locator("#todo-view")).to_contain_text("legacy secret", timeout=30_000)
-    for _ in range(100):
-        if db("SELECT kdf FROM users WHERE username = ?", carol) == [(KDF,)]:
-            break
-        page.wait_for_timeout(100)
-    (kdf, salt) = db("SELECT kdf, salt FROM users WHERE username = ?", carol)[0]
-    assert kdf == KDF and salt != legacy["salt"], (kdf, salt)
-    page = new_page(browser)
-    fill(page, carol, PASSWORD, "Log in")
-    expect(page.locator("#todo-view")).to_contain_text("legacy secret", timeout=20_000)
-    step("old PBKDF2 account: logs in, switches to Argon2id, same password and data afterwards")
 
     # ---- Too many failed logins lock the account for a while ----
     (salt,) = db("SELECT salt FROM users WHERE username = ?", alice)[0]

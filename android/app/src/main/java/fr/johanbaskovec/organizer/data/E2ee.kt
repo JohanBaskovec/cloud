@@ -40,10 +40,6 @@ object E2ee {
     }
 
     private fun masterKey(password: String, salt: ByteArray, kdf: String): ByteArray {
-        if (kdf.startsWith("pbkdf2-")) {
-            // Accounts from before Argon2 switch to it on the websites.
-            throw UserError("Please log in once on the website first: it updates your account's protection.")
-        }
         val (m, t, p) = Regex("""^argon2id-(\d+)-(\d+)-(\d+)$""").find(kdf)?.destructured
             ?: throw UserError("This app is out of date. Please install the latest version.")
         val generator = Argon2BytesGenerator()
