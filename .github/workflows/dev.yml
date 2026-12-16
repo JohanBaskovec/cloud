@@ -152,6 +152,8 @@ jobs:
           # the spaces or line breaks a copy from a terminal can add.
           password=$(head -n 1 <<<"$KEYSTORE_PASSWORD" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
           [ "$password" = "$KEYSTORE_PASSWORD" ] || echo "DEV_KEYSTORE_PASSWORD had spaces or line breaks around it: removed"
+          # To compare with the original (sha256sum, wc -c), if the signing fails. Neither reveals them.
+          echo "Key file: $(wc -c <"$keystore") bytes, sha256 $(sha256sum "$keystore" | cut -d' ' -f1); password: ${#password} characters"
           mv organizer-dev.apk unsigned.apk
           PASSWORD=$password "$tools/apksigner" sign --ks "$keystore" --ks-pass env:PASSWORD --out organizer-dev.apk unsigned.apk ||
             { echo "::error::Not signed: is DEV_KEYSTORE_PASSWORD the password of DEV_KEYSTORE?"; exit 1; }
