@@ -1,6 +1,11 @@
 package fr.johanbaskovec.organizer.ui
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.os.PersistableBundle
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -23,6 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -216,6 +222,12 @@ fun RecoveryKeyScreen(key: String, onSaved: () -> Unit) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     BackHandler {} // it won't be shown again: leaving is only by "Continue"
+    // The key opens everything: not in screenshots, screen recordings or the list of recent apps.
+    val window = LocalActivity.current?.window
+    DisposableEffect(window) {
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
     AuthPage(stringResource(R.string.your_recovery_key)) {
         Text(stringResource(R.string.recovery_key_explained))
         SelectionContainer {
@@ -223,7 +235,7 @@ fun RecoveryKeyScreen(key: String, onSaved: () -> Unit) {
         }
         OutlinedButton({
             scope.launch {
-                clipboard.setClipEntry(ClipEntry(android.content.ClipData.newPlainText("", key)))
+                clipboard.setClipEntry(ClipEntry(recoveryKeyClip(key)))
                 copied = true
             }
         }) { Text(stringResource(if (copied) R.string.copied else R.string.copy)) }
@@ -237,4 +249,9 @@ fun RecoveryKeyScreen(key: String, onSaved: () -> Unit) {
         }
         Button(onSaved, Modifier.fillMaxWidth(), enabled = saved) { Text(stringResource(R.string.continue_)) }
     }
+}
+
+/** For the clipboard, marked as sensitive: Android 13+ then hides it in its preview of what was copied, and keyboards may leave it out of their history. */
+internal fun recoveryKeyClip(key: String): ClipData = ClipData.newPlainText("", key).apply {
+    description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
 }
