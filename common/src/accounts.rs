@@ -17,8 +17,9 @@
 //!
 //! The keys are derived with Argon2id (memory-hard, so password
 //! guessing is expensive even on graphics cards).
-//! Logins are limited per account (`MAX_FAILED_LOGINS`) on top of nginx's
-//! per-IP limit, so guessing from many addresses doesn't help either.
+//! Failed logins are limited per address (`MAX_FAILED_LOGINS`), on top of
+//! nginx's rate limit: an address that guesses wrong too often is refused for
+//! a while. Never per account: anyone could then lock a person out.
 
 use std::sync::Arc;
 
@@ -26,6 +27,8 @@ use argon2::{
     Argon2,
     password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
+use std::net::IpAddr;
+
 use axum::{
     Json, Router,
     extract::{FromRef, FromRequestParts, State},
@@ -64,10 +67,11 @@ const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// Key derivation, as named in E2ee.kt: Argon2id with 64 MiB, 3 passes, 1 lane.
 pub const KDF: &str = "argon2id-65536-3-1";
 
-/// After this many failed logins within `FAILED_LOGIN_WINDOW` seconds, the
-/// account refuses logins (even correct ones) until the window has passed.
+/// After this many failed logins (or password changes) from one address within
+/// `FAILED_LOGIN_WINDOW` seconds, that address is refused (even with the right
+/// password) until the window has passed. Other addresses aren't concerned.
 const MAX_FAILED_LOGINS: i64 = 10;
-const FAILED_LOGIN_WINDOW: i64 = 15 * 60;
+const FAILED_LOGIN_WINDOW: i64 = 3600;
 
 /// Argon2 on the server takes ~20 MiB and some CPU each time: at most this
 /// many at once per app, so a flood of logins can't exhaust the machine.
@@ -224,6 +228,29 @@ where
                 .await?;
         }
         Ok(AuthUser { id, username })
+    }
+}
+
+/// Where a request comes from, to count failed logins: the address nginx
+/// gives (`X-Real-IP`, set by nginx whatever the client sends; the servers
+/// only listen on localhost). An IPv6 address counts as its /64, which one
+/// connection usually has whole.
+pub struct ClientAddress(String);
+
+impl<S: Send + Sync> FromRequestParts<S> for ClientAddress {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        let ip = parts.headers.get("x-real-ip").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<IpAddr>().ok());
+        Ok(ClientAddress(match ip {
+            Some(IpAddr::V6(v6)) if v6.to_ipv4_mapped().is_none() => {
+                let s = v6.segments();
+                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            }
+            Some(IpAddr::V6(v6)) => v6.to_ipv4_mapped().expect("checked").to_string(),
+            Some(ip) => ip.to_string(),
+            None => "local".into(), // not through nginx: on the server itself
+        }))
     }
 }
 
@@ -412,18 +439,17 @@ async fn verify(accounts: &Accounts, secret: String, stored_hash: Option<&str>) 
 
 async fn login(
     State(accounts): State<Accounts>,
+    address: ClientAddress,
     jar: CookieJar,
     Json(req): Json<Login>,
 ) -> Result<(CookieJar, Json<Me>), AppError> {
+    count_login_attempt(&accounts, &address).await?;
     let user = find_user(&accounts, &req.username).await?;
-    if let Some(user) = &user {
-        count_login_attempt(&accounts, user.id).await?;
-    }
     if !verify(&accounts, req.auth_key, user.as_ref().map(|u| u.auth_hash.as_str())).await? {
         return Err(AppError::InvalidCredentials);
     }
     let user = user.expect("verified");
-    login_succeeded(&accounts, user.id).await?;
+    login_succeeded(&accounts, &address).await?;
     sqlx::query("DELETE FROM sessions WHERE expires_at <= unixepoch()")
         .execute(&accounts.0.db)
         .await?;
@@ -432,28 +458,38 @@ async fn login(
     Ok((jar, Json(me)))
 }
 
-/// Count an attempt before checking it (so parallel guesses are counted too),
-/// and refuse if the account has had too many failures recently.
-async fn count_login_attempt(accounts: &Accounts, user_id: i64) -> Result<(), AppError> {
+/// Count an attempt from `address` before checking it (so parallel guesses
+/// are counted too), and refuse if it has had too many failures recently.
+async fn count_login_attempt(accounts: &Accounts, address: &ClientAddress) -> Result<(), AppError> {
     let (attempts,): (i64,) = sqlx::query_as(
-        "UPDATE users SET
-           failed_logins = CASE WHEN failed_logins_since <= unixepoch() - ?1 THEN 1 ELSE failed_logins + 1 END,
-           failed_logins_since = CASE WHEN failed_logins_since <= unixepoch() - ?1 THEN unixepoch() ELSE failed_logins_since END
-         WHERE id = ?2 RETURNING failed_logins",
+        "INSERT INTO login_failures (address, failures, since) VALUES (?1, 1, unixepoch())
+         ON CONFLICT (address) DO UPDATE SET
+           failures = CASE WHEN since <= unixepoch() - ?2 THEN 1 ELSE failures + 1 END,
+           since = CASE WHEN since <= unixepoch() - ?2 THEN unixepoch() ELSE since END
+         RETURNING failures",
     )
+    .bind(&address.0)
     .bind(FAILED_LOGIN_WINDOW)
-    .bind(user_id)
     .fetch_one(&accounts.0.db)
     .await?;
     if attempts > MAX_FAILED_LOGINS {
-        tracing::warn!("login refused for user {user_id}: too many failed attempts");
-        return Err(AppError::AccountLocked);
+        tracing::warn!("login refused for {}: too many failed attempts", address.0);
+        return Err(AppError::TooManyFailures);
     }
     Ok(())
 }
 
-async fn login_succeeded(accounts: &Accounts, user_id: i64) -> Result<(), AppError> {
-    sqlx::query("UPDATE users SET failed_logins = 0 WHERE id = ?").bind(user_id).execute(&accounts.0.db).await?;
+/// The attempt counted wasn't a failure. Doesn't forget the earlier ones:
+/// logging into one's own account mustn't allow more guesses at another.
+async fn login_succeeded(accounts: &Accounts, address: &ClientAddress) -> Result<(), AppError> {
+    sqlx::query("UPDATE login_failures SET failures = failures - 1 WHERE address = ? AND failures > 0")
+        .bind(&address.0)
+        .execute(&accounts.0.db)
+        .await?;
+    sqlx::query("DELETE FROM login_failures WHERE failures = 0 OR since <= unixepoch() - ?")
+        .bind(FAILED_LOGIN_WINDOW)
+        .execute(&accounts.0.db)
+        .await?;
     Ok(())
 }
 
@@ -536,7 +572,7 @@ async fn recover_finish(
 
     let auth_hash = hash_secret(req.auth_key).await?;
     let mut tx = accounts.0.db.begin().await?;
-    sqlx::query("UPDATE users SET auth_hash = ?, salt = ?, kdf = ?, wrapped_key = ?, failed_logins = 0 WHERE id = ?")
+    sqlx::query("UPDATE users SET auth_hash = ?, salt = ?, kdf = ?, wrapped_key = ? WHERE id = ?")
         .bind(&auth_hash)
         .bind(&req.salt)
         .bind(KDF)
@@ -566,9 +602,10 @@ struct ChangePassword {
 /// A new password, for a logged-in user who knows the current one: new salt,
 /// login key, and the same data key locked by the new password (the app does
 /// that). This session stays; the other devices are logged out. A wrong
-/// password counts as a failed login.
+/// password counts as a failed login from this address.
 async fn change_password(
     State(accounts): State<Accounts>,
+    address: ClientAddress,
     jar: CookieJar,
     user: AuthUser,
     Json(req): Json<ChangePassword>,
@@ -582,16 +619,17 @@ async fn change_password(
         .bind(user.id)
         .fetch_one(&accounts.0.db)
         .await?;
-    count_login_attempt(&accounts, user.id).await?;
+    count_login_attempt(&accounts, &address).await?;
     if !verify_secret(req.auth_key, auth_hash).await? {
         // Not 401: the session is still good, only the password is wrong.
         return Err(AppError::Forbidden("the current password is wrong".into()));
     }
+    login_succeeded(&accounts, &address).await?;
     let token = jar.get(&accounts.0.cookie_name).ok_or(AppError::Unauthorized)?.value().to_string();
 
     let new_hash = hash_secret(req.new_auth_key).await?;
     let mut tx = accounts.0.db.begin().await?;
-    sqlx::query("UPDATE users SET auth_hash = ?, salt = ?, kdf = ?, wrapped_key = ?, failed_logins = 0 WHERE id = ?")
+    sqlx::query("UPDATE users SET auth_hash = ?, salt = ?, kdf = ?, wrapped_key = ? WHERE id = ?")
         .bind(&new_hash)
         .bind(&req.salt)
         .bind(KDF)

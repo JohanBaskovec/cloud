@@ -213,7 +213,7 @@ class Api(
             reply.code == 403 && text?.contains("invitation is not valid") == true -> Texts.get(R.string.error_invitation_invalid)
             reply.code == 403 && text?.contains("current password") == true -> Texts.get(R.string.error_wrong_current_password)
             reply.code == 403 && text?.contains("administrator") == true -> Texts.get(R.string.error_not_admin)
-            reply.code == 429 && text?.contains("15 minutes") == true -> Texts.get(R.string.error_account_locked)
+            reply.code == 429 && text?.contains("failed attempts") == true -> Texts.get(R.string.error_too_many_failures)
             reply.code == 429 -> Texts.get(R.string.error_too_many_requests)
             reply.code >= 500 -> Texts.get(R.string.error_server, reply.code)
             text != null -> text

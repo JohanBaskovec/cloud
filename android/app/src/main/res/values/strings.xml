@@ -60,7 +60,7 @@
     <string name="error_not_a_recovery_key">That doesn’t look like a recovery key (26 letters and digits).</string>
     <string name="error_username_taken">This username is already taken.</string>
     <string name="error_username_rules">The username must be 3 to 32 characters: letters, digits, _ - .</string>
-    <string name="error_account_locked">Too many failed attempts for this account. Please try again in 15 minutes.</string>
+    <string name="error_too_many_failures">Too many failed attempts from this connection. Please try again in an hour.</string>
     <string name="error_too_many_requests">Too many attempts. Please try again later.</string>
     <string name="error_server">The server answered with an error (%1$d).</string>
     <string name="error_no_session">The server didn’t start a session.</string>

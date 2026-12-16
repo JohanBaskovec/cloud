@@ -59,7 +59,7 @@
     <string name="error_not_a_recovery_key">Ce n’est pas une clé de récupération (26 lettres et chiffres).</string>
     <string name="error_username_taken">Ce nom d’utilisateur est déjà pris.</string>
     <string name="error_username_rules">Le nom d’utilisateur doit faire 3 à 32 caractères : lettres, chiffres, _ - .</string>
-    <string name="error_account_locked">Trop d’essais ratés pour ce compte. Réessayez dans 15 minutes.</string>
+    <string name="error_too_many_failures">Trop d’essais ratés depuis cette connexion. Réessayez dans une heure.</string>
     <string name="error_too_many_requests">Trop d’essais. Réessayez plus tard.</string>
     <string name="error_server">Le serveur a répondu par une erreur (%1$d).</string>
     <string name="error_no_session">Le serveur n’a pas ouvert de session.</string>

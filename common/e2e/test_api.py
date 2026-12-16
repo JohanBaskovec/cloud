@@ -36,9 +36,10 @@ def b64(n):
     return base64.urlsafe_b64encode(secrets.token_bytes(n)).rstrip(b"=").decode()
 
 
-def request(port, path, body=None, cookie=None, method=None):
-    """(status, headers, body as text)."""
-    headers = {"Content-Type": "application/json"} | ({"Cookie": f"session={cookie}"} if cookie else {})
+def request(port, path, body=None, cookie=None, method=None, address=None):
+    """(status, headers, body as text). [address]: the client's, as nginx tells the servers."""
+    headers = {"Content-Type": "application/json"} | ({"Cookie": f"session={cookie}"} if cookie else {}) \
+        | ({"X-Real-IP": address} if address else {})
     req = urllib.request.Request(f"http://localhost:{port}{path}", method=method or ("POST" if body is not None else "GET"),
                                  data=json.dumps(body).encode() if body is not None else None, headers=headers)
     try:
@@ -160,17 +161,29 @@ with tempfile.TemporaryDirectory() as tmp:
         assert status == 400 and "encrypted" in body, (status, body)
         step("the calendar still takes the reminder schedules of app 0.3 (ignored); unencrypted data is refused")
 
-        # ---- Too many failed logins lock the account for a while ----
+        # ---- Too many failed logins block that address for a while, not the account ----
+        def login(address, key=auth, name=user):
+            return request(PORTS["todo"], "/api/login", {"username": name, "auth_key": key}, address=address)
+        guesser = "203.0.113.7"
+        for i in range(3):
+            assert login(guesser)[0] == 200  # logging in doesn't use up the tries
         for i in range(10):
-            status, _, body = request(PORTS["todo"], "/api/login", {"username": user, "auth_key": b64(32)})
+            status, _, body = login(guesser, b64(32))
             assert status == 401, (i, status, body)
-        status, _, body = request(PORTS["calendar"], "/api/login", {"username": user, "auth_key": auth})
-        assert status == 429 and "15 minutes" in body, (status, body)  # the app says so in its language
-        db("UPDATE users SET failed_logins_since = failed_logins_since - 15 * 60 WHERE username = ?", user)
-        status, headers, _ = request(PORTS["notes"], "/api/login", {"username": user, "auth_key": auth})
-        assert status == 200 and db("SELECT failed_logins FROM users WHERE username = ?", user) == [(0,)]
+        status, _, body = login(guesser)
+        assert status == 429 and "an hour" in body, (status, body)  # even the right key; the app says so in its language
+        assert login(guesser, name="someone-else")[0] == 429  # whatever the account
+        status, headers, _ = login("198.51.100.1")
+        assert status == 200  # the account itself isn't locked: anyone else logs in
         cookie = session_of(headers)
-        step("10 wrong logins lock the account (even the right key) for 15 minutes; then it works")
+        for i in range(10):
+            assert login("2001:db8:1:2::1", b64(32))[0] == 401
+        assert login("2001:db8:1:2::99")[0] == 429  # IPv6: the same /64
+        assert login("2001:db8:1:3::1")[0] == 200
+        db("UPDATE login_failures SET since = since - 3600 WHERE address = ?", guesser)
+        assert login(guesser)[0] == 200
+        assert db("SELECT COUNT(*) FROM login_failures WHERE address = ?", guesser) == [(0,)]  # nothing left to remember
+        step("10 wrong logins from one address block it (even the right key) for an hour, IPv6 by /64; never the account")
 
         # ---- Sessions are renewed by using them ----
         token_hash = hashlib.sha256(cookie.encode()).hexdigest()
