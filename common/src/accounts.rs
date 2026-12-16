@@ -22,7 +22,8 @@
 //! a while. Per account too (`MAX_ACCOUNT_FAILURES`), against guessing from
 //! many addresses, but only for unknown devices: a device that has logged into
 //! the account has a token (`devices`) that lets it in whatever happens, so
-//! nobody can lock the owner out of their own phones.
+//! nobody can lock the owner out of their own phones. A new password keeps the
+//! tokens (the other phones log in again with it); the recovery key forgets them.
 
 use std::sync::{
     Arc,
@@ -835,8 +836,10 @@ const MAX_OLD_KEYS_LEN: usize = 16_384;
 /// previous ones (or the password) can no longer read what is written from
 /// now on, nor log in with the old recovery key. Older apps keep the same
 /// data key and recovery key. This session stays; the other devices are
-/// logged out, and are no longer known devices. A wrong password counts as a
-/// failed login from this address.
+/// logged out. They stay known devices: their owner logs in again with the
+/// new password even while someone else's wrong guesses keep new devices out
+/// (`MAX_ACCOUNT_FAILURES`); whoever has a lost phone's token still needs the
+/// new password. A wrong password counts as a failed login from this address.
 async fn change_password(
     State(accounts): State<Accounts>,
     address: ClientAddress,
@@ -900,7 +903,6 @@ async fn change_password(
         .bind(hash_token(&token))
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM devices WHERE user_id = ?").bind(user.id).execute(&mut *tx).await?;
     tx.commit().await?;
     tracing::info!("user {} changed their password{}", user.id, if new_key { " and data key" } else { "" });
     let device = remember_device(&accounts, user.id, None).await?;

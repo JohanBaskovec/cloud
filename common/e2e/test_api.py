@@ -289,7 +289,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
         # ---- Changing the password, logged in ----
         here = session_of(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth})[1])
-        elsewhere = session_of(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth})[1])
+        _, headers, body = request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth})
+        elsewhere, other_phone = session_of(headers), json.loads(body)["device"]
         newer_auth, newer_salt, newer_key = b64(32), b64(16), b64(60)
         change = {"auth_key": new_auth, "salt": newer_salt, "kdf": KDF, "new_auth_key": newer_auth, "wrapped_key": newer_key}
         assert request(PORTS["todo"], "/api/password", change)[0] == 401  # not logged in
@@ -301,7 +302,6 @@ with tempfile.TemporaryDirectory() as tmp:
         status, headers, body = request(PORTS["todo"], "/api/password", change, cookie=here)
         assert status == 200 and json.loads(body)["wrapped_key"] == newer_key, (status, body)
         assert re.fullmatch(r"[0-9a-f]{64}", json.loads(body)["device"]), body  # this device's new token
-        assert db("SELECT COUNT(*) FROM devices d JOIN users u ON u.id = d.user_id WHERE u.username = ?", user) == [(1,)]
         assert "Set-Cookie" not in headers  # the same session goes on
         status, _, body = request(PORTS["todo"], "/api/me", cookie=here)
         assert status == 200 and json.loads(body)["wrapped_key"] == newer_key, body
@@ -309,7 +309,18 @@ with tempfile.TemporaryDirectory() as tmp:
         assert json.loads(request(PORTS["todo"], "/api/prelogin", {"username": user})[2])["salt"] == newer_salt
         assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth})[0] == 401
         assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": newer_auth})[0] == 200
-        step("a logged-in user changes the password with the current one; the other devices are logged out")
+        # The other phone was logged out, but is still a known device: while someone's wrong guesses
+        # keep new devices out, its owner logs in again with the new password.
+        db("UPDATE account_failures SET since = since - 3600")  # the wrong logins above
+        for i in range(20):
+            assert login_from(f"192.0.2.{110 + i}", b64(32))[0] == 401, i
+        assert login_from("192.0.2.140", newer_auth)[0] == 429
+        assert login_from("192.0.2.140", new_auth, device=other_phone)[0] == 401  # the token isn't the password
+        status, _, body = login_from("192.0.2.140", newer_auth, device=other_phone)
+        assert status == 200 and json.loads(body)["device"] == other_phone, (status, body)
+        db("UPDATE account_failures SET since = since - 3600")
+        step("a logged-in user changes the password with the current one; the other devices are logged out,"
+             " and log in again with the new one even while new devices are kept out")
 
         # ---- A new password with a new data key (the app does it when /prelogin says "key_change") ----
         assert json.loads(request(PORTS["todo"], "/api/prelogin", {"username": user})[2])["key_change"] is True

@@ -74,9 +74,11 @@ an event unseen.
   the answer doesn't tell them apart). Each device gets a token for the
   account when it logs in (stored hashed, forgotten after a year unused): with
   it, the account's own phones still log in, so nobody can lock its owner out;
-  the recovery key works too. A new password or the recovery key forgets the
-  other devices' tokens. Failed logins older than the hour are deleted as
-  attempts come, failed ones too, so they can't pile up.
+  the recovery key works too. The recovery key forgets the other devices'
+  tokens (a lost phone may be why it's used). A new password keeps them: the
+  other phones, logged out, log in again with it even while new devices are
+  kept out; a token alone opens nothing. Failed logins older than the hour are
+  deleted as attempts come, failed ones too, so they can't pile up.
 - **Registering** checks the invitation first: without one, the server
   doesn't say whether a name is taken.
 - **Data key:** a random AES-256-GCM key encrypts the data. The server stores
