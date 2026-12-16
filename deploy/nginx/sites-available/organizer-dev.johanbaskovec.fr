@@ -17,22 +17,29 @@ server {
         return 404;
     }
 
-    location ~ ^/todo(/api/(?:logout|sync|invitations|keys/done))$ {
-        proxy_pass http://127.0.0.1:3100$1;
+    # What the app uses, without the dev password. "rewrite" removes the prefix and
+    # leaves the rest to nginx (not "proxy_pass ...$1": that drops the "?version=" of
+    # a note's deletion, and sends the address decoded, line breaks included).
+    location ~ ^/todo/api/(?:logout|sync|invitations|keys/done)$ {
+        rewrite (?s)^/todo(/.*)$ $1 break;
+        proxy_pass http://127.0.0.1:3100;
         include snippets/dev-api.conf;
     }
-    location ~ ^/todo(/api/(?:prelogin|login|register|recover/start|recover/finish|password))$ {
+    location ~ ^/todo/api/(?:prelogin|login|register|recover/start|recover/finish|password)$ {
         limit_req zone=login burst=10 nodelay;
-        proxy_pass http://127.0.0.1:3100$1;
+        rewrite (?s)^/todo(/.*)$ $1 break;
+        proxy_pass http://127.0.0.1:3100;
         include snippets/dev-api.conf;
     }
-    location ~ ^/calendar(/api/sync)$ {
-        proxy_pass http://127.0.0.1:3101$1;
+    location ~ ^/calendar/api/sync$ {
+        rewrite (?s)^/calendar(/.*)$ $1 break;
+        proxy_pass http://127.0.0.1:3101;
         include snippets/dev-api.conf;
     }
-    location ~ ^/notes(/api/notes(?:/[^/]+)?)$ {
+    location ~ ^/notes/api/notes(?:/[^/]+)?$ {
         client_max_body_size 2m;
-        proxy_pass http://127.0.0.1:3102$1;
+        rewrite (?s)^/notes(/.*)$ $1 break;
+        proxy_pass http://127.0.0.1:3102;
         include snippets/dev-api.conf;
     }
 }

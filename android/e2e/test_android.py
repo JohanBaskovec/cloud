@@ -11,9 +11,12 @@ Usage: python -I android/e2e/test_android.py [gradle options]   (from the reposi
 """
 
 import datetime
+import hashlib
+import json
 import os
 import pathlib
 import secrets
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -76,6 +79,32 @@ def get(url):
         return e.code, ""
 
 
+def dev_notes(tmp):
+    """Through the dev nginx, which rewrites the addresses: a note's deletion keeps its "?version=", and an
+    address reaches the server encoded as it came."""
+    token = secrets.token_hex(32)  # a session of the first account, straight into the accounts database
+    with sqlite3.connect(f"{tmp}/accounts.db") as db:
+        db.execute("INSERT INTO sessions (token_hash, user_id, expires_at, created_at)"
+                   " SELECT ?, MIN(id), unixepoch() + 600, unixepoch() FROM users", (hashlib.sha256(token.encode()).hexdigest(),))
+
+    def notes(method, path="", body=None):
+        req = urllib.request.Request(f"http://localhost:{DEV}/notes/api/notes{path}", method=method,
+                                     data=json.dumps(body).encode() if body else None,
+                                     headers={"Content-Type": "application/json", "Cookie": f"session_dev={token}"})
+        try:
+            with urllib.request.urlopen(req) as res:
+                return res.status
+        except urllib.error.HTTPError as e:
+            return e.code
+    note, data = "0e2e0e2e-0000-4000-8000-000000000001", "v1." + "A" * 60
+    assert notes("POST", body={"id": note, "data": data}) == 201
+    assert notes("PUT", f"/{note}", {"data": data, "version": 1}) == 200  # changed on another device: version 2
+    assert notes("DELETE", f"/{note}?version=1") == 409, "the dev nginx drops ?version: the note changed elsewhere was deleted"
+    assert notes("DELETE", f"/{note}?version=2") == 204
+    # An encoded line break stays encoded: an ordinary address for the server (which has no GET there), not a broken request.
+    assert notes("GET", "/a%0d%0aX-Real-IP:%20192.0.2.1") == 405
+
+
 def gradle(test, tmp, port):
     base = f"http://localhost:{port}"
     # UTF-8, or Java reads the password's "é" from the environment as "?" under a POSIX locale.
@@ -132,6 +161,8 @@ with tempfile.TemporaryDirectory() as tmp:
              " the servers can't read them; a new password with the recovery key, or with the current one and new keys")
         gradle("*ScreensTest", tmp, DEV)
         step("on the app's screens, as Organizer dev: an account created, a day with the app, a forgotten password")
+        dev_notes(tmp)
+        step("the dev nginx passes a note's deletion with its version, and addresses as they came")
     finally:
         for server in servers:
             server.terminate()
