@@ -24,6 +24,9 @@
     <string name="invitation_message">Here’s your invitation to Organizer: %1$s\nInstall the app from %2$s, tap “I have an invitation” and type this code. It works until %3$s.</string>
     <string name="share">Share</string>
     <string name="close">Close</string>
+    <string name="confirm_password">Confirm the password</string>
+    <string name="confirm_new_password">Confirm the new password</string>
+    <string name="error_passwords_differ">The two passwords aren’t the same.</string>
     <string name="forgot_password">Forgot your password?</string>
     <string name="reset_password">Reset your password</string>
     <string name="set_new_password">Set the new password</string>
@@ -31,7 +34,7 @@
     <string name="back">Back</string>
     <string name="e2ee_hint">Your data is end-to-end encrypted: only your devices can read it. Your password never leaves this phone.</string>
     <string name="username_rules">3 to 32 characters: letters, digits, _ - .</string>
-    <string name="password_rules">At least 12 characters, hard to guess. A few random words make a strong password that’s easy to remember.</string>
+    <string name="password_rules">At least 16 characters, hard to guess. A few random words make a strong password that’s easy to remember.</string>
     <string name="recovery_key">Recovery key</string>
     <string name="recovery_key_where">Your recovery key was shown when you created your account. It’s the only way back in: nobody can reset your password for you.</string>
     <string name="recover_logs_out">Your other devices will be logged out.</string>
@@ -58,7 +61,7 @@
     <string name="error_logged_out">Please log in.</string>
     <string name="error_app_out_of_date">This app is out of date. Please install the latest version.</string>
     <string name="error_weak_kdf">The server asked for a weaker protection of your password than this app allows. Your password wasn’t sent.</string>
-    <string name="error_password_short">Please use at least 12 characters: the password also protects your encrypted data.</string>
+    <string name="error_password_short">Please use at least 16 characters: the password also protects your encrypted data.</string>
     <string name="error_password_weak">This password is too easy to guess. %1$s A few random words make a strong password that’s easy to remember.</string>
     <string name="password_add_words">Add more words or characters.</string>
     <string name="error_unexpected">Something went wrong: %1$s</string>

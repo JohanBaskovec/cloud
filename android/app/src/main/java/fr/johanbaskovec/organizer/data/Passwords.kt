@@ -6,15 +6,17 @@ import java.util.Locale
 
 /**
  * The password protects the encrypted data even if the server's database is
- * stolen, so it must resist offline guessing: at least 12 characters, and an
+ * stolen, so it must resist offline guessing: at least 16 characters, and an
  * estimated 10^10 guesses or more (zxcvbn's score 4).
  */
 object Passwords {
     private val zxcvbn by lazy { Zxcvbn() }
 
     /** Throws a [UserError] saying why the password isn't strong enough. Slow the first time (word lists): off the main thread. */
+    const val MIN_LENGTH = 16
+
     fun check(password: String, username: String) {
-        if (password.length < 12) throw UserError(Texts.get(R.string.error_password_short))
+        if (password.codePointCount(0, password.length) < MIN_LENGTH) throw UserError(Texts.get(R.string.error_password_short))
         val strength = zxcvbn.measure(password, listOf(username, "johanbaskovec", "organizer", "todo", "calendar", "notes"))
         if (strength.score >= 4) return
         val feedback = strength.feedback

@@ -67,11 +67,16 @@ class ScreensTest {
         waitForText("I already have an account")
         val name = "e2e-android-new-${(1000..9999).random()}"
         ui.onNodeWithText("Username").performTextInput(name)
-        ui.onNodeWithText("Password").performTextInput("abcdefghijkl")
+        ui.onNodeWithText("Password").performTextInput("abcdefghijklmnop")
+        ui.onNodeWithText("Confirm the password").performTextInput("abcdefghijklmnop")
         click("Create an account")
         waitForText("This password is too easy to guess.", substring = true)
         ui.onNodeWithText("Password").performTextClearance()
         ui.onNodeWithText("Password").performTextInput("$password, mais pas le même")
+        click("Create an account")
+        waitForText("The two passwords aren’t the same.") // the second one is still the old one
+        ui.onNodeWithText("Confirm the password").performTextClearance()
+        ui.onNodeWithText("Confirm the password").performTextInput("$password, mais pas le même")
         click("Create an account")
         waitForText("You need an invitation to create an account", substring = true)
         // SyncTest's administrator made it.
@@ -235,6 +240,7 @@ class ScreensTest {
         ui.onNodeWithText("Username").performTextInput(user)
         ui.onNodeWithText("Recovery key").performTextInput(File(System.getenv("E2E_RECOVERY_FILE")!!).readText())
         ui.onNodeWithText("New password").performTextInput(password)
+        ui.onNodeWithText("Confirm the new password").performTextInput(password)
         shot("recover")
         click("Set the new password")
         waitFor("the todos", 60) { todos.any { it.title == "Typed on the phone" } }

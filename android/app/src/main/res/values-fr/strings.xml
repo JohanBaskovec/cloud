@@ -23,6 +23,9 @@
     <string name="invitation_message">Voici ton invitation à Organizer : %1$s\nInstalle l’app depuis %2$s, touche « J’ai une invitation » et saisis ce code. Il marche jusqu’au %3$s.</string>
     <string name="share">Partager</string>
     <string name="close">Fermer</string>
+    <string name="confirm_password">Confirmez le mot de passe</string>
+    <string name="confirm_new_password">Confirmez le nouveau mot de passe</string>
+    <string name="error_passwords_differ">Les deux mots de passe ne sont pas identiques.</string>
     <string name="forgot_password">Mot de passe oublié ?</string>
     <string name="reset_password">Nouveau mot de passe</string>
     <string name="set_new_password">Changer le mot de passe</string>
@@ -30,7 +33,7 @@
     <string name="back">Retour</string>
     <string name="e2ee_hint">Vos données sont chiffrées de bout en bout : seuls vos appareils peuvent les lire. Votre mot de passe ne quitte jamais ce téléphone.</string>
     <string name="username_rules">3 à 32 caractères : lettres, chiffres, _ - .</string>
-    <string name="password_rules">Au moins 12 caractères, difficile à deviner. Quelques mots pris au hasard font un mot de passe solide et facile à retenir.</string>
+    <string name="password_rules">Au moins 16 caractères, difficile à deviner. Quelques mots pris au hasard font un mot de passe solide et facile à retenir.</string>
     <string name="recovery_key">Clé de récupération</string>
     <string name="recovery_key_where">Votre clé de récupération a été affichée à la création du compte. C’est le seul moyen de retrouver l’accès : personne ne peut réinitialiser votre mot de passe à votre place.</string>
     <string name="recover_logs_out">Vos autres appareils seront déconnectés.</string>
@@ -57,7 +60,7 @@
     <string name="error_logged_out">Connectez-vous.</string>
     <string name="error_app_out_of_date">Cette application n’est plus à jour. Installez la dernière version.</string>
     <string name="error_weak_kdf">Le serveur a demandé une protection de votre mot de passe plus faible que ce que l’application accepte. Votre mot de passe n’a pas été envoyé.</string>
-    <string name="error_password_short">Utilisez au moins 12 caractères : le mot de passe protège aussi vos données chiffrées.</string>
+    <string name="error_password_short">Utilisez au moins 16 caractères : le mot de passe protège aussi vos données chiffrées.</string>
     <string name="error_password_weak">Ce mot de passe est trop facile à deviner. %1$s Quelques mots pris au hasard font un mot de passe solide et facile à retenir.</string>
     <string name="password_add_words">Ajoutez des mots ou des caractères.</string>
     <string name="error_unexpected">Un problème est survenu : %1$s</string>

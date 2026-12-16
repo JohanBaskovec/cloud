@@ -60,7 +60,7 @@ which the app still sends (a later version could stop).
   the device. The password itself is never sent. Argon2id needs a lot of
   memory, so guessing passwords from a stolen database is slow even on
   graphics cards.
-- **New passwords** must have 12+ characters and resist about 10^10 guesses
+- **New passwords** must have 16+ characters and resist about 10^10 guesses
   according to zxcvbn (checked by the app).
 - **Guessing online:** nginx limits logins per IP (10/min); on top of that an
   account refuses logins for 15 minutes after 10 failures (from any address).

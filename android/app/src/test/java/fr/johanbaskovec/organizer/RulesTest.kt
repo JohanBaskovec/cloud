@@ -63,8 +63,8 @@ class RulesTest {
 
     @Test fun `passwords - long and hard to guess`() {
         fun error(password: String) = runCatching { Passwords.check(password, "camille") }.exceptionOrNull()?.message
-        assertTrue(error("short")!!.contains("12 characters"))
-        assertTrue(error("camille12345678")!!.contains("too easy to guess"))
+        assertTrue(error("short")!!.contains("16 characters"))
+        assertTrue(error("camille1234567890")!!.contains("too easy to guess"))
         assertTrue(error("passwordpassword")!!.contains("too easy to guess"))
         assertNull(error("correct horse battery staple"))
     }

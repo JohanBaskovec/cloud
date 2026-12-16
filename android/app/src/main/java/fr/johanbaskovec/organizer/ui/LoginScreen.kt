@@ -85,14 +85,15 @@ private fun UsernameField(value: String, onChange: (String) -> Unit, enabled: Bo
 
 @Composable
 private fun PasswordField(
-    value: String, onChange: (String) -> Unit, label: String, enabled: Boolean, new: Boolean, onDone: () -> Unit,
+    value: String, onChange: (String) -> Unit, label: String, enabled: Boolean, new: Boolean, onDone: (() -> Unit)?,
 ) = OutlinedTextField(
     value, onChange,
     Modifier.fillMaxWidth().semantics { contentType = if (new) ContentType.NewPassword else ContentType.Password },
     label = { Text(label) }, singleLine = true, enabled = enabled,
     visualTransformation = PasswordVisualTransformation(),
-    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
-    keyboardActions = KeyboardActions(onGo = { onDone() }),
+    // Without onDone, another field follows: Enter goes to it.
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = if (onDone != null) ImeAction.Go else ImeAction.Next),
+    keyboardActions = KeyboardActions(onGo = { onDone?.invoke() }),
 )
 
 @Composable
@@ -121,11 +122,12 @@ fun LoginForm(state: LoginState, notice: String, onLogin: (String, String) -> Un
 }
 
 @Composable
-fun RegisterForm(state: LoginState, onRegister: (String, String, String) -> Unit, onBack: () -> Unit) {
+fun RegisterForm(state: LoginState, onRegister: (String, String, String, String) -> Unit, onBack: () -> Unit) {
     var invitation by rememberSaveable { mutableStateOf("") }
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    val submit = { onRegister(invitation, username, password) }
+    var again by remember { mutableStateOf("") }
+    val submit = { onRegister(invitation, username, password, again) }
     AuthPage(stringResource(R.string.create_account)) {
         // Can stay empty for a server's very first account: the server decides.
         OutlinedTextField(
@@ -136,7 +138,8 @@ fun RegisterForm(state: LoginState, onRegister: (String, String, String) -> Unit
         Hint(stringResource(R.string.invitation_code_hint))
         UsernameField(username, { username = it }, !state.busy)
         Hint(stringResource(R.string.username_rules))
-        PasswordField(password, { password = it }, stringResource(R.string.password), !state.busy, new = true, submit)
+        PasswordField(password, { password = it }, stringResource(R.string.password), !state.busy, new = true, null)
+        PasswordField(again, { again = it }, stringResource(R.string.confirm_password), !state.busy, new = true, submit)
         Hint(stringResource(R.string.password_rules))
         Error(state.error)
         Button(submit, Modifier.fillMaxWidth(), enabled = !state.busy) {
@@ -148,11 +151,12 @@ fun RegisterForm(state: LoginState, onRegister: (String, String, String) -> Unit
 }
 
 @Composable
-fun RecoverForm(state: LoginState, onRecover: (String, String, String) -> Unit, onBack: () -> Unit) {
+fun RecoverForm(state: LoginState, onRecover: (String, String, String, String) -> Unit, onBack: () -> Unit) {
     var username by rememberSaveable { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    val submit = { onRecover(username, key, password) }
+    var again by remember { mutableStateOf("") }
+    val submit = { onRecover(username, key, password, again) }
     AuthPage(stringResource(R.string.reset_password)) {
         Hint(stringResource(R.string.recovery_key_where))
         UsernameField(username, { username = it }, !state.busy)
@@ -161,7 +165,8 @@ fun RecoverForm(state: LoginState, onRecover: (String, String, String) -> Unit, 
             singleLine = true, enabled = !state.busy,
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Next),
         )
-        PasswordField(password, { password = it }, stringResource(R.string.new_password), !state.busy, new = true, submit)
+        PasswordField(password, { password = it }, stringResource(R.string.new_password), !state.busy, new = true, null)
+        PasswordField(again, { again = it }, stringResource(R.string.confirm_new_password), !state.busy, new = true, submit)
         Hint(stringResource(R.string.password_rules))
         Error(state.error)
         Button(submit, Modifier.fillMaxWidth(), enabled = !state.busy) {

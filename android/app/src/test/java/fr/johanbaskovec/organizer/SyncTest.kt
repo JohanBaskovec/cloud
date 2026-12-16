@@ -66,7 +66,7 @@ class SyncTest {
         val w = Phone("w").apply { open() }
         suspend fun registerError(name: String, pw: String) =
             runCatching { w.account.register(name, pw, "") { fail("registered") } }.exceptionOrNull()?.message ?: "none"
-        assertTrue(registerError(user, "short").contains("12 characters"))
+        assertTrue(registerError(user, "short").contains("16 characters"))
         assertTrue(registerError(user, "${user}2026!!").contains("too easy to guess"))
         assertTrue(registerError("é", password).contains("3 to 32 characters")) // the server's rule
         var recoveryKey: String? = null
@@ -309,7 +309,7 @@ class SyncTest {
         fun error(block: suspend () -> Unit) = runBlocking { runCatching { block() }.exceptionOrNull()?.message ?: "none" }
         assertTrue(error { r.account.recover(user, "not a key", newPassword) }.contains("doesn’t look like a recovery key"))
         assertTrue(error { r.account.recover(user, "0000-0000-0000-0000-0000-0000-00", newPassword) }.contains("Wrong username or recovery key"))
-        assertTrue(error { r.account.recover(user, key, "short") }.contains("12 characters"))
+        assertTrue(error { r.account.recover(user, key, "short") }.contains("16 characters"))
         r.account.recover(user, key.lowercase().replace("-", " "), newPassword) // as typed by hand
         assertTrue(r.syncAll())
         assertEquals(a.todos.toSet(), r.todos.toSet())

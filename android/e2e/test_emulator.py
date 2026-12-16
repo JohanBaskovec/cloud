@@ -139,7 +139,9 @@ with tempfile.TemporaryDirectory() as tmp:
         open_app()
         tap("I have an invitation")
         wait_for("I already have an account")
-        log_in()  # the same fields; Enter in the password creates the account (the first: no invitation needed)
+        log_in()  # the same fields; Enter goes on to the second password
+        type_text(PASSWORD)
+        adb("shell", "input", "keyevent", "ENTER")  # creates the account (the first: no invitation needed)
         tap("I have saved my recovery key")
         tap("Continue")
         wait_for("Nothing to do here. Add something below.")

@@ -26,7 +26,7 @@ class LanguageTest {
         assertEquals("2 heures avant", reminderName(120))
         assertEquals("Au début", reminderName(0, event = true))
         assertEquals("À faire", listsInOrder(emptyList()).single().name)
-        val error = runCatching { Passwords.check("motdepasse123", "camille") }.exceptionOrNull()!!.message!!
+        val error = runCatching { Passwords.check("motdepasse123456", "camille") }.exceptionOrNull()!!.message!!
         assertTrue(error, error.startsWith("Ce mot de passe est trop facile à deviner."))
         assertFalse(error, Regex("\\b(the|is|are|add|word)\\b", RegexOption.IGNORE_CASE).containsMatchIn(error))
     }

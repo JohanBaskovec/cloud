@@ -11,7 +11,8 @@ release on GitHub.
   which an administrator gets from the menu ("Invite someone"). Creating an
   account shows its recovery key once: with it, "Forgot
   your password?" sets a new password and the data stays readable (nobody else
-  can reset it). Passwords must be 12+ characters and hard to guess (zxcvbn).
+  can reset it). New passwords are typed twice, must be 16+ characters and hard
+  to guess (zxcvbn).
 - **Languages:** English and French, as the phone (or Android's per-app
   language setting) says; any other language gets English. The whole screen
   follows, dates and Android's own parts too: a phone in German shows "Friday"

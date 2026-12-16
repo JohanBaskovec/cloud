@@ -114,9 +114,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun login(username: String, password: String) = authenticate { account.login(username, password) }
-    fun register(invitation: String, username: String, password: String) =
-        authenticate { account.register(username, password, invitation) { recoveryKey.value = it } }
-    fun recover(username: String, key: String, password: String) = authenticate { account.recover(username, key, password) }
+    fun register(invitation: String, username: String, password: String, again: String) = authenticate {
+        sameTwice(password, again)
+        account.register(username, password, invitation) { recoveryKey.value = it }
+    }
+    fun recover(username: String, key: String, password: String, again: String) = authenticate {
+        sameTwice(password, again)
+        account.recover(username, key, password)
+    }
+
+    /** A new password is typed twice: a typo would lock the person out of their data. */
+    private fun sameTwice(password: String, again: String) {
+        if (password.isNotEmpty() && password != again) throw UserError(Texts.get(R.string.error_passwords_differ))
+    }
     fun recoveryKeySaved() {
         recoveryKey.value = null
     }
