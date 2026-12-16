@@ -66,6 +66,7 @@
     <string name="error_offline">Vous êtes hors ligne. Connectez-vous à Internet et réessayez.</string>
     <string name="error_logged_out">Connectez-vous.</string>
     <string name="error_app_out_of_date">Cette application n’est plus à jour. Installez la dernière version.</string>
+    <string name="error_strange_kdf">Le serveur a demandé une protection de votre mot de passe que ce téléphone ne peut pas calculer. Votre mot de passe n’a pas été envoyé.</string>
     <string name="error_weak_kdf">Le serveur a demandé une protection de votre mot de passe plus faible que ce que l’application accepte. Votre mot de passe n’a pas été envoyé.</string>
     <string name="error_password_short">Utilisez au moins 16 caractères : le mot de passe protège aussi vos données chiffrées.</string>
     <string name="error_password_weak">Ce mot de passe est trop facile à deviner. %1$s Quelques mots pris au hasard font un mot de passe solide et facile à retenir.</string>

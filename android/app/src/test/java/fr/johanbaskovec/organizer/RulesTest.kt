@@ -27,6 +27,11 @@ class RulesTest {
             val error = runCatching { E2ee.passwordKeys("a password", "c29tZXNhbHRzb21lc2FsdA", weak) }.exceptionOrNull()
             assertTrue("$weak: $error", error is UserError && error.message!!.contains("weaker protection"))
         }
+        // Nor ask for more than a phone can do (it would crash at every login).
+        for (huge in listOf("argon2id-2000000000-3-1", "argon2id-262145-3-1", "argon2id-65536-17-1", "argon2id-65536-3-17")) {
+            val error = runCatching { E2ee.passwordKeys("a password", "c29tZXNhbHRzb21lc2FsdA", huge) }.exceptionOrNull()
+            assertTrue("$huge: $error", error is UserError && error.message!!.contains("this phone can’t compute"))
+        }
         for (unknown in listOf("pbkdf2-sha256-600000", "argon2id-99999999999-3-1", "argon2id-65536-3")) {
             val error = runCatching { E2ee.argon2Params(unknown) }.exceptionOrNull()
             assertTrue("$unknown: $error", error is UserError && error.message!!.contains("out of date"))

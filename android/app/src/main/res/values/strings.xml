@@ -67,6 +67,7 @@
     <string name="error_offline">You’re offline. Connect to the internet and try again.</string>
     <string name="error_logged_out">Please log in.</string>
     <string name="error_app_out_of_date">This app is out of date. Please install the latest version.</string>
+    <string name="error_strange_kdf">The server asked for a protection of your password that this phone can’t compute. Your password wasn’t sent.</string>
     <string name="error_weak_kdf">The server asked for a weaker protection of your password than this app allows. Your password wasn’t sent.</string>
     <string name="error_password_short">Please use at least 16 characters: the password also protects your encrypted data.</string>
     <string name="error_password_weak">This password is too easy to guess. %1$s A few random words make a strong password that’s easy to remember.</string>

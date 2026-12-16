@@ -68,12 +68,21 @@ object E2ee {
     private const val MIN_MEMORY_KB = 65_536
     private const val MIN_PASSES = 3
 
+    /**
+     * The most accepted: beyond, a phone runs out of memory or takes minutes,
+     * and a server taken over could make the app crash at every login.
+     */
+    private const val MAX_MEMORY_KB = 262_144
+    private const val MAX_PASSES = 16
+    private const val MAX_LANES = 16
+
     /** Argon2 parameters (memory in KiB, passes, lanes) from the server's "argon2id-m-t-p", checked before anything is computed. */
     internal fun argon2Params(kdf: String): Triple<Int, Int, Int> {
         val numbers = Regex("""^argon2id-(\d+)-(\d+)-(\d+)$""").find(kdf)?.groupValues?.drop(1)?.map { it.toIntOrNull() }
         if (numbers == null || numbers.any { it == null }) throw UserError(Texts.get(R.string.error_app_out_of_date))
         val (m, t, p) = numbers.map { it!! }
         if (m < MIN_MEMORY_KB || t < MIN_PASSES || p < 1) throw UserError(Texts.get(R.string.error_weak_kdf))
+        if (m > MAX_MEMORY_KB || t > MAX_PASSES || p > MAX_LANES) throw UserError(Texts.get(R.string.error_strange_kdf))
         return Triple(m, t, p)
     }
 
