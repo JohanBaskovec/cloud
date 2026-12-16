@@ -31,6 +31,10 @@ class Account(
     private val _session = MutableStateFlow<Session?>(null)
     val session: StateFlow<Session?> = _session.asStateFlow()
 
+    /** May this account invite people? null: not known yet (the menu offers it; the server decides). */
+    private val _admin = MutableStateFlow<Boolean?>(null)
+    val admin: StateFlow<Boolean?> = _admin.asStateFlow()
+
     /** Why the user was logged out, for the login screen. */
     private val _loggedOutNotice = MutableStateFlow("")
     val loggedOutNotice: StateFlow<String> = _loggedOutNotice.asStateFlow()
@@ -51,6 +55,7 @@ class Account(
         lock.withLock {
             if (opened) return@withContext
             _session.value = sessions.load()
+            _admin.value = sessions.admin
             opened = true
         }
     }
@@ -65,12 +70,12 @@ class Account(
      * A new account. [showRecoveryKey] gets its recovery key before the
      * account opens, to show it once: it's kept nowhere.
      */
-    suspend fun register(username: String, password: String, showRecoveryKey: (String) -> Unit) {
+    suspend fun register(username: String, password: String, invitation: String, showRecoveryKey: (String) -> Unit) {
         if (username.isBlank() || password.isEmpty()) throw UserError(Texts.get(R.string.error_fill_username_password))
         open()
         val (session, recoveryKey) = withContext(Dispatchers.Default) {
             Passwords.check(password, username.trim())
-            api.register(username.trim(), password)
+            api.register(username.trim(), password, invitation.trim())
         }
         showRecoveryKey(recoveryKey)
         start(session)
@@ -87,11 +92,40 @@ class Account(
         })
     }
 
+    /**
+     * A new invitation, for an administrator. The answer also tells whether
+     * this account is one: the menu item stays only for them.
+     */
+    suspend fun invite(): Api.Invitation {
+        val session = _session.value ?: throw UserError(Texts.get(R.string.error_logged_out))
+        return withContext(io) {
+            try {
+                api.createInvitation(session.token).also { remember(session, admin = true) }
+            } catch (e: UserError) {
+                if (e.message == Texts.get(R.string.error_not_admin)) remember(session, admin = false)
+                throw e
+            } catch (e: AuthRequired) {
+                sessionEnded(session)
+                throw UserError(e.message ?: "")
+            }
+        }
+    }
+
+    private suspend fun remember(session: Session, admin: Boolean) {
+        lock.withLock {
+            if (_session.value !== session || _admin.value == admin) return
+            sessions.admin = admin
+            _admin.value = admin
+        }
+    }
+
     private suspend fun start(session: Session) {
         withContext(io) {
             lock.withLock {
                 for (store in data) store.loggedIn(session.userId)
                 sessions.save(session)
+                sessions.admin = session.admin
+                _admin.value = session.admin
                 _loggedOutNotice.value = ""
                 _session.value = session
             }
@@ -119,6 +153,7 @@ class Account(
         lock.withLock {
             // First: syncs under way see it and drop what they got.
             _session.value = null
+            _admin.value = null
             sessions.clear()
             for (store in data) store.loggedOut(keepUnsent)
         }

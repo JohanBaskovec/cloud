@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import fr.johanbaskovec.organizer.App
 import fr.johanbaskovec.organizer.R
+import fr.johanbaskovec.organizer.data.Api
 import fr.johanbaskovec.organizer.data.CalendarEvent
 import fr.johanbaskovec.organizer.data.DEFAULT_LIST
 import fr.johanbaskovec.organizer.data.NotePatch
@@ -37,6 +38,13 @@ enum class Tab(@param:StringRes val label: Int) { TODOS(R.string.tab_todos), CAL
 
 /** How the calendar shows the days. */
 enum class CalendarView { MONTH, AGENDA }
+
+/** The invitation dialog, while it's open. */
+sealed interface InviteState {
+    data object Creating : InviteState
+    data class Ready(val invitation: Api.Invitation) : InviteState
+    data class Failed(val message: String) : InviteState
+}
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val app = app as App
@@ -106,7 +114,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun login(username: String, password: String) = authenticate { account.login(username, password) }
-    fun register(username: String, password: String) = authenticate { account.register(username, password) { recoveryKey.value = it } }
+    fun register(invitation: String, username: String, password: String) =
+        authenticate { account.register(username, password, invitation) { recoveryKey.value = it } }
     fun recover(username: String, key: String, password: String) = authenticate { account.recover(username, key, password) }
     fun recoveryKeySaved() {
         recoveryKey.value = null
@@ -127,6 +136,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 LoginState(error = if (known) e.message!! else Texts.get(R.string.error_unexpected, e.message ?: e.toString()), screen = screen)
             }
         }
+    }
+
+    val invitation = MutableStateFlow<InviteState?>(null)
+
+    fun invite() {
+        if (invitation.value == InviteState.Creating) return
+        invitation.value = InviteState.Creating
+        viewModelScope.launch {
+            invitation.value = try {
+                InviteState.Ready(account.invite())
+            } catch (e: Exception) {
+                val known = e is UserError || e is OfflineError
+                InviteState.Failed(if (known) e.message!! else Texts.get(R.string.error_unexpected, e.message ?: e.toString()))
+            }
+        }
+    }
+
+    fun closeInvitation() {
+        invitation.value = null
     }
 
     // Edits run in the app's scope, so they finish even if the screen closes.

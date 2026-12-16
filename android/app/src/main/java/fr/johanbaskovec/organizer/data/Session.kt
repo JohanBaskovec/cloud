@@ -6,15 +6,21 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.content.edit
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** The logged-in user: [token] for the server, [dataKey] to read and write their data. */
+/**
+ * The logged-in user: [token] for the server, [dataKey] to read and write
+ * their data. [admin], as the server said when logging in: may invite people;
+ * kept apart ([SessionStore.admin]), so that it can change without changing
+ * the session.
+ */
 @Serializable
-class Session(val userId: Long, val username: String, val token: String, val dataKey: ByteArray)
+class Session(val userId: Long, val username: String, val token: String, val dataKey: ByteArray, @Transient val admin: Boolean? = null)
 
 /** Encrypts the session for storage. */
 interface Vault {
@@ -70,5 +76,10 @@ class SessionStore(context: Context, private val vault: Vault, name: String = "s
         prefs.edit(commit = true) { putString("session", Base64.encodeToString(sealed, Base64.NO_WRAP)) }
     }
 
-    fun clear() = prefs.edit(commit = true) { remove("session") }
+    fun clear() = prefs.edit(commit = true) { remove("session"); remove("admin") }
+
+    /** May the account invite people? null: not known (an older version's session). Nothing secret. */
+    var admin: Boolean?
+        get() = if (prefs.contains("admin")) prefs.getBoolean("admin", false) else null
+        set(value) = prefs.edit(commit = true) { if (value == null) remove("admin") else putBoolean("admin", value) }
 }

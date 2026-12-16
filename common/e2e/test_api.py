@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import secrets
 import sqlite3
 import subprocess
@@ -100,7 +101,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert request(PORTS["todo"], "/api/register", account | {"kdf": ""})[0] == 400  # an old version
         assert request(PORTS["todo"], "/api/register", account | {"username": "é"})[0] == 400
         status, headers, body = request(PORTS["todo"], "/api/register", account)
-        assert status == 200 and json.loads(body)["kdf"] == KDF, (status, body)
+        assert status == 200 and json.loads(body)["kdf"] == KDF and json.loads(body)["admin"], (status, body)
         cookie = session_of(headers)
         assert request(PORTS["todo"], "/api/register", account)[0] == 409
         for port in PORTS.values():  # one session for the three
@@ -109,6 +110,46 @@ with tempfile.TemporaryDirectory() as tmp:
         fake = json.loads(request(PORTS["todo"], "/api/prelogin", {"username": "nobody-here"})[2])
         assert fake == json.loads(request(PORTS["notes"], "/api/prelogin", {"username": "nobody-here"})[2]), fake
         step("an account: registered once, one session for the three apps; unknown names get a stable fake salt")
+
+        # ---- Other accounts: by invitation only ----
+        def new_account(**extra):
+            name = f"e2e-api-{secrets.token_hex(3)}"
+            return {"username": name, "salt": b64(16), "kdf": KDF, "auth_key": b64(32), "wrapped_key": b64(60),
+                    "recovery_auth": b64(32), "recovery_wrapped_key": b64(60)} | extra
+
+        status, _, body = request(PORTS["todo"], "/api/register", new_account())
+        assert status == 403 and "invitation is needed" in body, (status, body)
+        assert request(PORTS["todo"], "/api/register", new_account(invitation=""))[0] == 403
+        status, _, body = request(PORTS["todo"], "/api/register", new_account(invitation="ABCD-EFGH-JKMN"))
+        assert status == 403 and "not valid" in body, (status, body)
+        assert request(PORTS["todo"], "/api/invitations", {})[0] == 401
+        status, _, body = request(PORTS["todo"], "/api/invitations", {}, cookie)
+        invitation = json.loads(body)
+        assert status == 200 and re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){2}", invitation["code"]), body
+        assert 6.9 < (invitation["expires_at"] - time.time()) / DAY <= 7, invitation
+        assert db("SELECT COUNT(*) FROM invitations WHERE code_hash = ?", invitation["code"]) == [(0,)]  # only a hash
+        taken = new_account(username=user, invitation=invitation["code"])
+        assert request(PORTS["todo"], "/api/register", taken)[0] == 409  # the code is still good after that
+        typed = invitation["code"].replace("-", " ").lower().replace("0", "o").replace("1", "l")
+        member = new_account(invitation=typed)
+        status, headers, body = request(PORTS["calendar"], "/api/register", member)
+        assert status == 200 and json.loads(body)["admin"] is False, (status, body)
+        member_cookie = session_of(headers)
+        again = new_account(invitation=invitation["code"])
+        status, _, body = request(PORTS["todo"], "/api/register", again)
+        assert status == 403 and "already used" in body, (status, body)
+        status, _, body = request(PORTS["todo"], "/api/invitations", {}, member_cookie)
+        assert status == 403 and "administrator" in body, (status, body)
+        assert json.loads(request(PORTS["notes"], "/api/me", cookie=member_cookie)[2])["admin"] is False
+        assert json.loads(request(PORTS["notes"], "/api/me", cookie=cookie)[2])["admin"] is True
+        late = json.loads(request(PORTS["todo"], "/api/invitations", {}, cookie)[2])["code"]
+        db("UPDATE invitations SET expires_at = unixepoch() - 1 WHERE used_by IS NULL")
+        status, _, body = request(PORTS["todo"], "/api/register", new_account(invitation=late))
+        assert status == 403 and "expired" in body, (status, body)
+        request(PORTS["todo"], "/api/invitations", {}, cookie)
+        assert db("SELECT COUNT(*) FROM invitations") == [(2,)], db("SELECT * FROM invitations")  # expired ones go
+        step("the first account is the administrator; the others need its one-time invitation, typed in any way,"
+             " within 7 days; only the administrator invites")
 
         # ---- The data stays out of the server's reach, and older apps still sync ----
         status, _, body = request(PORTS["calendar"], "/api/sync", {"cursor": 0, "changes": [], "schedules": [

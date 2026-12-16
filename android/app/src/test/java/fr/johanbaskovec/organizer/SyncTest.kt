@@ -65,16 +65,31 @@ class SyncTest {
     @Test fun `0 creates an account, its lists, todos, events and notes`() = runBlocking {
         val w = Phone("w").apply { open() }
         suspend fun registerError(name: String, pw: String) =
-            runCatching { w.account.register(name, pw) { fail("registered") } }.exceptionOrNull()?.message ?: "none"
+            runCatching { w.account.register(name, pw, "") { fail("registered") } }.exceptionOrNull()?.message ?: "none"
         assertTrue(registerError(user, "short").contains("12 characters"))
         assertTrue(registerError(user, "${user}2026!!").contains("too easy to guess"))
         assertTrue(registerError("é", password).contains("3 to 32 characters")) // the server's rule
         var recoveryKey: String? = null
-        w.account.register(user, password) { recoveryKey = it }
+        w.account.register(user, password, "") { recoveryKey = it } // the server's first account: no invitation
         File(System.getenv("E2E_RECOVERY_FILE")!!).writeText(recoveryKey!!)
         assertEquals(user, w.account.session.value!!.username)
-        assertTrue(Phone("w2").apply { open() }.let { runCatching { it.account.register(user, password) {} }.exceptionOrNull()!!.message!! }
-            .contains("already taken"))
+        assertEquals(true, w.account.admin.value)
+        val w2 = Phone("w2").apply { open() }
+        assertTrue(runCatching { w2.account.register(user, password, "") {} }.exceptionOrNull()!!.message!!.contains("already taken"))
+
+        // The others: with an invitation of the administrator's.
+        val member = "$user-family"
+        suspend fun join(code: String) = runCatching { w2.account.register(member, password, code) {} }.exceptionOrNull()?.message ?: "joined"
+        assertTrue(join("").startsWith("You need an invitation"))
+        assertTrue(join("ABCD-EFGH-JKMN").startsWith("This invitation code isn’t valid"))
+        val invitation = w.account.invite()
+        assertTrue(invitation.code, Regex("[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}").matches(invitation.code))
+        assertEquals("joined", join(" ${invitation.code.lowercase()} "))
+        assertEquals(false, w2.account.admin.value)
+        assertTrue(runCatching { w2.account.invite() }.exceptionOrNull()!!.message!!.startsWith("Only an administrator"))
+        assertTrue(Phone("w3").apply { open() }.account.let { runCatching { it.register("$member-2", password, invitation.code) {} } }
+            .exceptionOrNull()!!.message!!.startsWith("This invitation code isn’t valid")) // used
+        File(System.getenv("E2E_INVITATION_FILE")!!).writeText(w.account.invite().code) // for ScreensTest
 
         // As a person would, one after the other: the newest todo comes first.
         for (title in listOf("Finished", "First", "Second", "Third")) w.repo.addTodo(title, DEFAULT_LIST)

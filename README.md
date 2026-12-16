@@ -34,6 +34,16 @@ database, keyed by the account's `user_id`. Account ids are never reused.
 A session lasts 30 days from its last use: it's renewed at most once a day,
 when a request uses it.
 
+Accounts are made by invitation: an administrator taps "Invite someone" in
+the app and gives the one-time code (valid 7 days) to the person, who creates
+their own account with it, so their password and keys never pass through the
+administrator's phone. Only the very first account of a server needs no code:
+it becomes the administrator. To make someone else one, on the server:
+
+    sqlite3 /var/lib/accounts/accounts.db "UPDATE users SET is_admin = 1 WHERE username = '<name>'"
+
+(`/var/lib/dev/accounts/accounts.db` for the dev servers.)
+
 ## End-to-end encryption
 
 The server can't read the users' data: todos, lists, notes, and event titles,

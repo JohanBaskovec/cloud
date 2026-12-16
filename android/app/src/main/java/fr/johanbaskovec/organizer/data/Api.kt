@@ -34,7 +34,7 @@ class Api(
     private data class Login(val username: String, @SerialName("auth_key") val authKey: String)
 
     @Serializable
-    private data class Me(val id: Long, val username: String, @SerialName("wrapped_key") val wrappedKey: String)
+    private data class Me(val id: Long, val username: String, @SerialName("wrapped_key") val wrappedKey: String, val admin: Boolean? = null)
 
     @Serializable
     private data class ErrorReply(val error: String)
@@ -48,7 +48,12 @@ class Api(
         @SerialName("wrapped_key") val wrappedKey: String,
         @SerialName("recovery_auth") val recoveryAuth: String,
         @SerialName("recovery_wrapped_key") val recoveryWrappedKey: String,
+        val invitation: String?,
     )
+
+    /** A code to give to someone, so they can create an account; [expiresAt] in unix seconds. */
+    @Serializable
+    data class Invitation(val code: String, @SerialName("expires_at") val expiresAt: Long)
 
     @Serializable
     private data class RecoverStart(val username: String, @SerialName("recovery_auth") val recoveryAuth: String)
@@ -74,8 +79,12 @@ class Api(
         return session(body, token, derived.unlockKey)
     }
 
-    /** A new account, with a new data key. Returns the session and the recovery key, to show once. */
-    fun register(username: String, password: String): Pair<Session, String> {
+    /**
+     * A new account, with a new data key, with the [invitation] an
+     * administrator gave (a server's first account needs none). Returns the
+     * session and the recovery key, to show once.
+     */
+    fun register(username: String, password: String, invitation: String?): Pair<Session, String> {
         val salt = E2ee.newSalt()
         val derived = E2ee.passwordKeys(password, salt, E2ee.KDF)
         val dataKey = E2ee.newDataKey()
@@ -83,7 +92,7 @@ class Api(
         val recoveryKeys = E2ee.recoveryKeys(recovery.bytes)
         val request = Register(
             username, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, dataKey),
-            recoveryKeys.authKey, E2ee.wrapDataKey(recoveryKeys.unlockKey, dataKey),
+            recoveryKeys.authKey, E2ee.wrapDataKey(recoveryKeys.unlockKey, dataKey), invitation?.takeIf { it.isNotBlank() },
         )
         val (body, token) = post("/register", json.encodeToString(request), null)
         return session(body, token, derived.unlockKey) to recovery.text
@@ -114,8 +123,12 @@ class Api(
             username = me.username,
             token = token ?: throw UserError(Texts.get(R.string.error_no_session)),
             dataKey = E2ee.unwrapDataKey(unlockKey, me.wrappedKey),
+            admin = me.admin,
         )
     }
+
+    /** For an administrator: a new invitation. Others get a [UserError]. */
+    fun createInvitation(token: String): Invitation = json.decodeFromString(post("/invitations", "{}", token).first)
 
     fun logout(token: String) {
         post("/logout", "{}", token)
@@ -172,6 +185,9 @@ class Api(
             reply.code == 409 && text?.contains("taken") == true -> Texts.get(R.string.error_username_taken)
             reply.code == 400 && text?.startsWith("username must be") == true -> Texts.get(R.string.error_username_rules)
             reply.code == 400 && text?.contains("out of date") == true -> Texts.get(R.string.error_app_out_of_date)
+            reply.code == 403 && text?.contains("invitation is needed") == true -> Texts.get(R.string.error_invitation_needed)
+            reply.code == 403 && text?.contains("invitation is not valid") == true -> Texts.get(R.string.error_invitation_invalid)
+            reply.code == 403 && text?.contains("administrator") == true -> Texts.get(R.string.error_not_admin)
             reply.code == 429 && text?.contains("15 minutes") == true -> Texts.get(R.string.error_account_locked)
             reply.code == 429 -> Texts.get(R.string.error_too_many_requests)
             reply.code >= 500 -> Texts.get(R.string.error_server, reply.code)

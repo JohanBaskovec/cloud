@@ -17,7 +17,7 @@ server {
         return 404;
     }
 
-    location ~ ^/todo(/api/(?:logout|sync))$ {
+    location ~ ^/todo(/api/(?:logout|sync|invitations))$ {
         proxy_pass http://127.0.0.1:3100$1;
         include snippets/dev-api.conf;
     }

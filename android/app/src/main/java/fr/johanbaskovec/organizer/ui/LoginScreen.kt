@@ -114,18 +114,26 @@ fun LoginForm(state: LoginState, notice: String, onLogin: (String, String) -> Un
         }
         Hint(stringResource(R.string.e2ee_hint))
         OutlinedButton({ onShow(AuthScreen.REGISTER) }, Modifier.fillMaxWidth(), enabled = !state.busy) {
-            Text(stringResource(R.string.create_account))
+            Text(stringResource(R.string.have_invitation))
         }
         TextButton({ onShow(AuthScreen.RECOVER) }, enabled = !state.busy) { Text(stringResource(R.string.forgot_password)) }
     }
 }
 
 @Composable
-fun RegisterForm(state: LoginState, onRegister: (String, String) -> Unit, onBack: () -> Unit) {
+fun RegisterForm(state: LoginState, onRegister: (String, String, String) -> Unit, onBack: () -> Unit) {
+    var invitation by rememberSaveable { mutableStateOf("") }
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    val submit = { onRegister(username, password) }
+    val submit = { onRegister(invitation, username, password) }
     AuthPage(stringResource(R.string.create_account)) {
+        // Can stay empty for a server's very first account: the server decides.
+        OutlinedTextField(
+            invitation, { invitation = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.invitation_code)) },
+            singleLine = true, enabled = !state.busy,
+            keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Next),
+        )
+        Hint(stringResource(R.string.invitation_code_hint))
         UsernameField(username, { username = it }, !state.busy)
         Hint(stringResource(R.string.username_rules))
         PasswordField(password, { password = it }, stringResource(R.string.password), !state.busy, new = true, submit)

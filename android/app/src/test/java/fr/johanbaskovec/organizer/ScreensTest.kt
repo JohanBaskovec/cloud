@@ -63,7 +63,7 @@ class ScreensTest {
     @Test fun `0 creates an account`() {
         waitFor("start") { app.repository.data.value.loaded }
         waitForText("Username")
-        click("Create an account")
+        click("I have an invitation")
         waitForText("I already have an account")
         val name = "e2e-android-new-${(1000..9999).random()}"
         ui.onNodeWithText("Username").performTextInput(name)
@@ -72,6 +72,10 @@ class ScreensTest {
         waitForText("This password is too easy to guess.", substring = true)
         ui.onNodeWithText("Password").performTextClearance()
         ui.onNodeWithText("Password").performTextInput("$password, mais pas le même")
+        click("Create an account")
+        waitForText("You need an invitation to create an account", substring = true)
+        // SyncTest's administrator made it.
+        ui.onNodeWithText("Invitation code").performTextInput(File(System.getenv("E2E_INVITATION_FILE")!!).readText())
         shot("register")
         click("Create an account")
         waitFor("the recovery key", 60) { app.account.session.value != null }
@@ -87,6 +91,8 @@ class ScreensTest {
         waitForText("Nothing to do here. Add something below.")
         assertEquals(name, app.account.session.value!!.username)
         ui.onNodeWithContentDescription("Menu").performClick()
+        waitForText("Log out", substring = true)
+        ui.onNodeWithText("Invite someone").assertDoesNotExist() // not an administrator
         ui.onNodeWithText("Log out", substring = true).performClick()
         waitForText("Username")
     }
@@ -105,6 +111,17 @@ class ScreensTest {
 
     @Test fun `1 a day with the app`() {
         login()
+        // The administrator invites someone.
+        ui.onNodeWithContentDescription("Menu").performClick()
+        ui.onNodeWithText("Invite someone").performClick()
+        val code = SemanticsMatcher("an invitation") { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { Regex("([0-9A-Z]{4}-){2}[0-9A-Z]{4}").matches(it.text) }
+        }
+        waitFor("the invitation", 30) { ui.onAllNodes(code).fetchSemanticsNodes().isNotEmpty() }
+        waitForText("It works once", substring = true)
+        shot("invitation")
+        ui.onNodeWithText("Close").performClick()
+
         // Add, with a date and a reminder.
         ui.onNodeWithText("What needs doing?").performTextInput("Typed on the phone")
         ui.onNodeWithContentDescription("Add").performClick()

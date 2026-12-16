@@ -11,6 +11,10 @@
 //! anything. A recovery key, shown once at registration, can replace a
 //! forgotten password.
 //!
+//! Accounts are made by invitation (`invite`): only an administrator can
+//! invite, with a one-time code that the new user types in the app. The very
+//! first account of a server needs none and becomes its administrator.
+//!
 //! The keys are derived with Argon2id (memory-hard, so password
 //! guessing is expensive even on graphics cards).
 //! Logins are limited per account (`MAX_FAILED_LOGINS`) on top of nginx's
@@ -51,6 +55,11 @@ const SESSION_RENEW_AFTER: i64 = 24 * 3600;
 const SALT_LEN: usize = 16;
 const AUTH_KEY_LEN: usize = 32;
 const WRAPPED_KEY_LEN: usize = 12 + 32 + 16; // IV + AES-256 key + GCM tag
+
+/// How long an invitation can be used.
+const INVITATION_DAYS: i64 = 7;
+/// Crockford's base32, as the recovery keys: no I, L, O or U to misread.
+const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// Key derivation, as named in E2ee.kt: Argon2id with 64 MiB, 3 passes, 1 lane.
 pub const KDF: &str = "argon2id-65536-3-1";
@@ -163,6 +172,7 @@ where
         .route("/me", get(me))
         .route("/recover/start", post(recover_start))
         .route("/recover/finish", post(recover_finish))
+        .route("/invitations", post(invite))
 }
 
 /// Returned after login and by `/me`: everything a device needs to unlock the
@@ -174,6 +184,8 @@ struct Me {
     salt: String,
     kdf: String,
     wrapped_key: String,
+    /// May invite people. Older apps ignore it.
+    admin: bool,
 }
 
 /// A logged-in user. Use it as a handler argument to require authentication:
@@ -247,6 +259,9 @@ struct Register {
     wrapped_key: String,
     recovery_auth: String,
     recovery_wrapped_key: String,
+    /// The code an administrator gave; not needed for a server's first account.
+    #[serde(default)]
+    invitation: Option<String>,
 }
 
 async fn register(
@@ -265,6 +280,8 @@ async fn register(
 
     let auth_hash = hash_secret(req.auth_key).await?;
     let recovery_auth_hash = hash_secret(req.recovery_auth).await?;
+    // One transaction: the account and the use of its invitation, or neither.
+    let mut tx = accounts.0.db.begin().await?;
     let result = sqlx::query(
         "INSERT INTO users (username, auth_hash, salt, kdf, wrapped_key, recovery_auth_hash, recovery_wrapped_key)
          VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -276,7 +293,7 @@ async fn register(
     .bind(&req.wrapped_key)
     .bind(&recovery_auth_hash)
     .bind(&req.recovery_wrapped_key)
-    .execute(&accounts.0.db)
+    .execute(&mut *tx)
     .await;
     let id = match result {
         Ok(r) => r.last_insert_rowid(),
@@ -285,9 +302,74 @@ async fn register(
         }
         Err(e) => return Err(e.into()),
     };
+    // Written first, so two registrations can't both see an empty server.
+    let (accounts_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users").fetch_one(&mut *tx).await?;
+    let admin = accounts_count == 1;
+    if admin {
+        sqlx::query("UPDATE users SET is_admin = 1 WHERE id = ?").bind(id).execute(&mut *tx).await?;
+        tracing::info!("first account {id}: administrator");
+    } else {
+        let code = req.invitation.as_deref().map(normalize_code).unwrap_or_default();
+        if code.is_empty() {
+            return Err(AppError::Forbidden("an invitation is needed to create an account".into()));
+        }
+        let used = sqlx::query(
+            "UPDATE invitations SET used_by = ? WHERE code_hash = ? AND used_by IS NULL AND expires_at > unixepoch()",
+        )
+        .bind(id)
+        .bind(hash_token(&code))
+        .execute(&mut *tx)
+        .await?;
+        if used.rows_affected() != 1 {
+            return Err(AppError::Forbidden("this invitation is not valid: wrong, already used or expired".into()));
+        }
+    }
+    tx.commit().await?;
 
     let jar = start_session(&accounts, jar, id).await?;
-    Ok((jar, Json(Me { id, username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key })))
+    Ok((jar, Json(Me { id, username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key, admin })))
+}
+
+/// An invitation, for an administrator: a one-time code, valid
+/// `INVITATION_DAYS` days, to give to the person.
+async fn invite(State(accounts): State<Accounts>, user: AuthUser) -> Result<Json<serde_json::Value>, AppError> {
+    let (admin,): (bool,) = sqlx::query_as("SELECT is_admin FROM users WHERE id = ?")
+        .bind(user.id)
+        .fetch_one(&accounts.0.db)
+        .await?;
+    if !admin {
+        return Err(AppError::Forbidden("only an administrator can invite people".into()));
+    }
+    // 12 characters: 60 bits, far too many to guess at nginx's 10 tries a minute.
+    let mut bytes = [0u8; 12];
+    rand::fill(&mut bytes);
+    let code: String = bytes.iter().map(|b| CODE_ALPHABET[(b % 32) as usize] as char).collect();
+    let (expires_at,): (i64,) = sqlx::query_as(
+        "INSERT INTO invitations (code_hash, created_by, expires_at) VALUES (?, ?, unixepoch() + ?) RETURNING expires_at",
+    )
+    .bind(hash_token(&code))
+    .bind(user.id)
+    .bind(INVITATION_DAYS * 24 * 3600)
+    .fetch_one(&accounts.0.db)
+    .await?;
+    sqlx::query("DELETE FROM invitations WHERE used_by IS NULL AND expires_at <= unixepoch()")
+        .execute(&accounts.0.db)
+        .await?;
+    tracing::info!("user {} made an invitation", user.id);
+    let shown = format!("{}-{}-{}", &code[..4], &code[4..8], &code[8..]);
+    Ok(Json(serde_json::json!({ "code": shown, "expires_at": expires_at })))
+}
+
+/// As typed: any case, with or without dashes and spaces; O is 0, I and L are 1.
+fn normalize_code(code: &str) -> String {
+    code.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            c => c,
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -299,6 +381,7 @@ struct Login {
 #[derive(sqlx::FromRow)]
 struct UserRow {
     id: i64,
+    is_admin: bool,
     username: String,
     auth_hash: String,
     salt: String,
@@ -310,7 +393,7 @@ struct UserRow {
 
 async fn find_user(accounts: &Accounts, username: &str) -> Result<Option<UserRow>, AppError> {
     Ok(sqlx::query_as(
-        "SELECT id, username, auth_hash, salt, kdf, wrapped_key, recovery_auth_hash, recovery_wrapped_key
+        "SELECT id, is_admin, username, auth_hash, salt, kdf, wrapped_key, recovery_auth_hash, recovery_wrapped_key
          FROM users WHERE username = ? AND salt != ''",
     )
     .bind(username.trim())
@@ -344,7 +427,7 @@ async fn login(
         .execute(&accounts.0.db)
         .await?;
     let jar = start_session(&accounts, jar, user.id).await?;
-    let me = Me { id: user.id, username: user.username, salt: user.salt, kdf: user.kdf, wrapped_key: user.wrapped_key };
+    let me = Me { id: user.id, username: user.username, salt: user.salt, kdf: user.kdf, wrapped_key: user.wrapped_key, admin: user.is_admin };
     Ok((jar, Json(me)))
 }
 
@@ -393,14 +476,14 @@ async fn me(
     jar: CookieJar,
     user: AuthUser,
 ) -> Result<(CookieJar, Json<Me>), AppError> {
-    let (salt, kdf, wrapped_key): (String, String, String) =
-        sqlx::query_as("SELECT salt, kdf, wrapped_key FROM users WHERE id = ?")
+    let (salt, kdf, wrapped_key, admin): (String, String, String, bool) =
+        sqlx::query_as("SELECT salt, kdf, wrapped_key, is_admin FROM users WHERE id = ?")
             .bind(user.id)
             .fetch_one(&accounts.0.db)
             .await?;
     let token = jar.get(&accounts.0.cookie_name).ok_or(AppError::Unauthorized)?.value().to_string();
     let jar = jar.add(accounts.lasting_session_cookie(token));
-    Ok((jar, Json(Me { id: user.id, username: user.username, salt, kdf, wrapped_key })))
+    Ok((jar, Json(Me { id: user.id, username: user.username, salt, kdf, wrapped_key, admin })))
 }
 
 #[derive(Deserialize)]
@@ -464,7 +547,7 @@ async fn recover_finish(
     tx.commit().await?;
 
     let jar = start_session(&accounts, jar, user.id).await?;
-    let me = Me { id: user.id, username: user.username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key };
+    let me = Me { id: user.id, username: user.username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key, admin: user.is_admin };
     Ok((jar, Json(me)))
 }
 

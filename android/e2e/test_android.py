@@ -81,7 +81,7 @@ def gradle(test, tmp, port):
     # UTF-8, or Java reads the password's "é" from the environment as "?" under a POSIX locale.
     env = os.environ | {"TODO_URL": f"{base}/todo", "CALENDAR_URL": f"{base}/calendar", "NOTES_URL": f"{base}/notes", "E2E_USER": USER,
                         "E2E_PASSWORD": PASSWORD, "E2E_NEW_PASSWORD": NEW_PASSWORD,
-                        "E2E_RECOVERY_FILE": f"{tmp}/recovery-key", "E2E_DAY": DAY.isoformat(),
+                        "E2E_RECOVERY_FILE": f"{tmp}/recovery-key", "E2E_INVITATION_FILE": f"{tmp}/invitation", "E2E_DAY": DAY.isoformat(),
                         "E2E_MONDAY": MONDAY.isoformat(), "COOKIE_NAME": "session_dev", "ANDROID_HOME": "/opt/android-sdk", "LC_ALL": "C.UTF-8"}
     done = subprocess.run(["./gradlew", ":app:testDebugUnitTest", "--rerun", "--tests", test, "-q", *sys.argv[1:]],
                           cwd=ROOT / "android", env=env)

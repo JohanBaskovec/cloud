@@ -137,9 +137,9 @@ with tempfile.TemporaryDirectory() as tmp:
 
         install(local)
         open_app()
-        tap("Create an account")
+        tap("I have an invitation")
         wait_for("I already have an account")
-        log_in()  # the same fields; Enter in the password creates the account
+        log_in()  # the same fields; Enter in the password creates the account (the first: no invitation needed)
         tap("I have saved my recovery key")
         tap("Continue")
         wait_for("Nothing to do here. Add something below.")
