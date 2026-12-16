@@ -5,9 +5,14 @@
     deploy-live try cloud    # only a trial of the newest dev build; changes nothing
 
 Only run by hand, as root, when the change should really go live. First merge
-`dev` into `main` without a new commit, so that `main` is exactly what was tested:
+`dev` into `main` without a new commit, so that `main` is exactly what was
+tested. Not from the server, which can't write to GitHub: ask a Claude cloud
+session, or from a computer:
 
     git fetch && git push origin origin/dev:main
+
+The server needs no GitHub access at all: it only reads public things (the
+`main` commit, the dev builds and their proofs).
 
 Nothing is built on the server: `dev-update` keeps the last 10 builds that
 passed GitHub's tests and were installed on the dev sites
