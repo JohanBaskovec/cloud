@@ -239,7 +239,25 @@ with tempfile.TemporaryDirectory() as tmp:
         assert f"Max-Age={30 * DAY}" in set_cookie and "HttpOnly" in set_cookie, set_cookie
         set_days_left(-1)
         assert request(PORTS["todo"], "/api/me", cookie=cookie)[0] == 401 and days_left() < 0
-        step("using a session renews it for 30 days; an expired one stays expired")
+        # However much it's used: 90 days after logging in, it's over.
+        cookie = session_of(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": auth, "device": device})[1])
+        token_hash = hashlib.sha256(cookie.encode()).hexdigest()
+
+        def set_started(days_ago):
+            db("UPDATE sessions SET created_at = unixepoch() - ?, expires_at = unixepoch() + ? WHERE token_hash = ?",
+               days_ago * DAY, DAY, token_hash)
+        set_started(80)
+        assert request(PORTS["todo"], "/api/sync", {"cursor": 0}, cookie)[0] == 200
+        assert 9.9 < days_left() < 10.1, days_left()  # renewed up to the 90th day, not 30 days more
+        request(PORTS["todo"], "/api/sync", {"cursor": 0}, cookie)
+        assert 9.9 < days_left() < 10.1, days_left()
+        set_started(90)
+        assert request(PORTS["todo"], "/api/me", cookie=cookie)[0] == 401
+        assert db("SELECT created_at > unixepoch() - 60 FROM sessions WHERE token_hash = ?",
+                  hashlib.sha256(session_of(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": auth,
+                                                                                  "device": device})[1]).encode()).hexdigest()) == [(1,)]
+        assert db("SELECT COUNT(*) FROM sessions WHERE token_hash = ?", token_hash) == [(0,)]  # cleaned up at the next login
+        step("using a session renews it for 30 days, up to 90 days after logging in; an expired one stays expired")
 
         # ---- A forgotten password: the recovery key ----
         other = session_of(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": auth})[1])

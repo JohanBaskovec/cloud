@@ -56,6 +56,10 @@ const SESSION_SECONDS: i64 = SESSION_DAYS * 24 * 3600;
 /// Using a session extends it, but at most once a day (to avoid a database
 /// write on every request).
 const SESSION_RENEW_AFTER: i64 = 24 * 3600;
+/// However much it's used, a session ends this long after logging in: a stolen
+/// session token doesn't last for ever.
+const SESSION_MAX_DAYS: i64 = 90;
+const SESSION_MAX_SECONDS: i64 = SESSION_MAX_DAYS * 24 * 3600;
 
 // Sizes (bytes) of the values the app sends, all base64url-encoded.
 const SALT_LEN: usize = 16;
@@ -227,17 +231,21 @@ where
         let jar = CookieJar::from_headers(&parts.headers);
         let token = jar.get(&accounts.0.cookie_name).ok_or(AppError::Unauthorized)?;
         let token_hash = hash_token(token.value());
-        let row: Option<(i64, String, i64)> = sqlx::query_as(
-            "SELECT u.id, u.username, s.expires_at - unixepoch() FROM sessions s JOIN users u ON u.id = s.user_id
-             WHERE s.token_hash = ? AND s.expires_at > unixepoch()",
+        let row: Option<(i64, String, i64, i64)> = sqlx::query_as(
+            "SELECT u.id, u.username, s.expires_at - unixepoch(), s.created_at + ?2 - unixepoch()
+             FROM sessions s JOIN users u ON u.id = s.user_id
+             WHERE s.token_hash = ?1 AND s.expires_at > unixepoch() AND s.created_at + ?2 > unixepoch()",
         )
         .bind(&token_hash)
+        .bind(SESSION_MAX_SECONDS)
         .fetch_optional(&accounts.0.db)
         .await?;
-        let (id, username, seconds_left) = row.ok_or(AppError::Unauthorized)?;
-        if seconds_left < SESSION_SECONDS - SESSION_RENEW_AFTER {
-            sqlx::query("UPDATE sessions SET expires_at = unixepoch() + ? WHERE token_hash = ?")
+        let (id, username, seconds_left, max_left) = row.ok_or(AppError::Unauthorized)?;
+        // Renewed for SESSION_DAYS, but never past SESSION_MAX_DAYS after logging in.
+        if SESSION_SECONDS.min(max_left) - seconds_left > SESSION_RENEW_AFTER {
+            sqlx::query("UPDATE sessions SET expires_at = MIN(unixepoch() + ?, created_at + ?) WHERE token_hash = ?")
                 .bind(SESSION_SECONDS)
+                .bind(SESSION_MAX_SECONDS)
                 .bind(&token_hash)
                 .execute(&accounts.0.db)
                 .await?;
@@ -511,7 +519,8 @@ async fn login(
     if !known_device {
         attempt_succeeded(&accounts, Tries::Account, &name).await?;
     }
-    sqlx::query("DELETE FROM sessions WHERE expires_at <= unixepoch()")
+    sqlx::query("DELETE FROM sessions WHERE expires_at <= unixepoch() OR created_at <= unixepoch() - ?")
+        .bind(SESSION_MAX_SECONDS)
         .execute(&accounts.0.db)
         .await?;
     let jar = start_session(&accounts, jar, user.id).await?;
@@ -825,7 +834,7 @@ async fn start_session(accounts: &Accounts, jar: CookieJar, user_id: i64) -> Res
     rand::fill(&mut bytes);
     let token = hex::encode(bytes);
 
-    sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, unixepoch() + ?)")
+    sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, unixepoch() + ?, unixepoch())")
         .bind(hash_token(&token))
         .bind(user_id)
         .bind(SESSION_SECONDS)

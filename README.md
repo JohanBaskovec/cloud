@@ -32,7 +32,8 @@ session (the cookie the app sends) works with every server. Each server keeps it
 database, keyed by the account's `user_id`. Account ids are never reused.
 
 A session lasts 30 days from its last use: it's renewed at most once a day,
-when a request uses it.
+when a request uses it. It ends 90 days after logging in all the same (a
+stolen session doesn't last for ever): the app then asks for the password.
 
 Accounts are made by invitation: an administrator taps "Invite someone" in
 the app and gives the one-time code (valid 7 days) to the person, who creates
