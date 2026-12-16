@@ -148,8 +148,13 @@ jobs:
           keystore=$RUNNER_TEMP/dev.keystore
           trap 'rm -f "$keystore"' EXIT
           base64 -d <<<"$KEYSTORE" >"$keystore"
+          # As the server read it (apksigner's file:): the first line. Without
+          # the spaces or line breaks a copy from a terminal can add.
+          password=$(head -n 1 <<<"$KEYSTORE_PASSWORD" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+          [ "$password" = "$KEYSTORE_PASSWORD" ] || echo "DEV_KEYSTORE_PASSWORD had spaces or line breaks around it: removed"
           mv organizer-dev.apk unsigned.apk
-          "$tools/apksigner" sign --ks "$keystore" --ks-pass env:KEYSTORE_PASSWORD --out organizer-dev.apk unsigned.apk
+          PASSWORD=$password "$tools/apksigner" sign --ks "$keystore" --ks-pass env:PASSWORD --out organizer-dev.apk unsigned.apk ||
+            { echo "::error::Not signed: is DEV_KEYSTORE_PASSWORD the password of DEV_KEYSTORE?"; exit 1; }
           "$tools/apksigner" verify --print-certs organizer-dev.apk
       - env:
           GH_TOKEN: ${{ github.token }}
