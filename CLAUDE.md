@@ -13,21 +13,18 @@ Work on a branch, merge it into `dev`: GitHub tests it and the dev sites
 (https://todo-dev.johanbaskovec.fr etc.) update by themselves, see
 `deploy/dev/README.md`. `main` is what's live: merge `dev` into it only when
 the user says so, without a merge commit (`git push origin origin/dev:main`).
-Deploying it is a separate step on the server, also only when the user says so:
-`deploy-live cloud`, see `deploy/live/README.md`.
+Deploying it is a separate step that the user runs on the server, also only
+when they decide: `deploy-live cloud`, see `deploy/live/README.md`.
 
 ## Where to do what
 
 - **Cloud sessions** (claude.ai/code): code, tests, debug builds. The
   environment is prepared by `scripts/cloud-setup.sh`. They can't and shouldn't
-  reach the server: push, and let a session on the server deploy.
-- **On the server**: deploying, nginx, backups. It's a small machine that also runs the live
-  sites, so run one heavy thing at a time, with limits, and don't run the
-  emulator, Gradle and a browser together:
-
-      systemd-run --scope -p MemoryMax=4G -p CPUQuota=300% -p CPUWeight=10 <command>
-
-  Stop Gradle's daemons afterwards (`./gradlew --stop`).
+  reach the server.
+- **On the server** there is no Claude: it's one less way in. Deploying, nginx
+  and backups are done by the user, over SSH (also from their phone). When
+  something must happen there, push what's needed and give them the exact
+  commands.
 
 ## Commands
 
