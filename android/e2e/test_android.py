@@ -117,6 +117,14 @@ with tempfile.TemporaryDirectory() as tmp:
         status, page = get(f"http://localhost:{LIVE}/")
         assert status == 200 and "organizer.apk" in page, (status, page[:200])
         assert get(f"http://localhost:{DEV}/")[0] == 401, "the dev page needs the dev password"
+        # What the app uses gets through to the servers, without the dev password: their answer, not nginx's.
+        for path in ("/todo/api/sync", "/todo/api/invitations", "/todo/api/logout", "/calendar/api/sync", "/notes/api/notes"):
+            req = urllib.request.Request(f"http://localhost:{DEV}{path}", data=b"{}", headers={"Content-Type": "application/json"},
+                                         method="GET" if path.endswith("/notes") else "POST")
+            try:
+                urllib.request.urlopen(req)
+            except urllib.error.HTTPError as e:
+                assert "WWW-Authenticate" not in e.headers, f"the dev nginx asks for its password on {path}"
         assert get(f"http://localhost:{LIVE}/api/me")[0] == 404 and get(f"http://localhost:{LIVE}/notes/api/login")[0] == 404
         step("nginx, as on the server: one address, the page with the link to the app, each server under its prefix")
         gradle("*SyncTest", tmp, LIVE)

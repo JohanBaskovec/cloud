@@ -206,6 +206,11 @@ class Api(
             client.newCall(request).execute().use { response ->
                 val text = response.body.string()
                 if (response.code == 401) {
+                    // nginx asking for a password (the dev servers' gate, for an address it doesn't let
+                    // the app through) isn't the end of the session: logging out wouldn't help.
+                    if (response.header("WWW-Authenticate")?.startsWith("Basic") == true) {
+                        throw UserError(Texts.get(R.string.error_server, response.code))
+                    }
                     throw AuthRequired(Texts.get(R.string.error_logged_out))
                 }
                 return Reply(response.code, text, response.header("ETag"), sessionToken(response))

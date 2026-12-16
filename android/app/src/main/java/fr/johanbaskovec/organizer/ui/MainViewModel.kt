@@ -67,6 +67,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** The note open in the notes tab, if any. */
     val openNote = MutableStateFlow<String?>(null)
 
+    /** The invitation dialog (administrators), while it's open. */
+    val invitation = MutableStateFlow<InviteState?>(null)
+
     /** The three apps' sync, as one: the worst state, all the changes still to send. */
     val status: StateFlow<SyncStatus> = combine(repository.status, calendar.status, notes.status) { a, b, c ->
         val all = listOf(a, b, c)
@@ -84,6 +87,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             calendar.open()
             notes.open()
         }
+        // Logged out: an open invitation dialog belongs to the account that left.
+        viewModelScope.launch { account.session.collect { if (it == null) invitation.value = null } }
     }
 
     fun openTab(value: Tab) {
@@ -147,8 +152,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
-
-    val invitation = MutableStateFlow<InviteState?>(null)
 
     fun invite() {
         if (invitation.value == InviteState.Creating) return
