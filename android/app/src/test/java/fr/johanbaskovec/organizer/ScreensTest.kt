@@ -109,7 +109,12 @@ class ScreensTest {
         ui.onNodeWithText("Current password").performTextClearance()
         ui.onNodeWithText("Current password").performTextInput("$password, mais pas le même")
         ui.onNodeWithText("Change").performClick()
-        waitFor("the new password", 60) { ui.onAllNodesWithText("The password has been changed.").fetchSemanticsNodes().isNotEmpty() }
+        // A new data key, and so a new recovery key, shown once.
+        waitFor("the new recovery key", 60) { ui.onAllNodesWithText("Your recovery key").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(key).assertExists()
+        ui.onNodeWithText("I have saved my recovery key").performClick()
+        ui.onNodeWithText("Continue").assertIsEnabled().performClick()
+        waitFor("the new password") { ui.onAllNodesWithText("The password has been changed.").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Close").performClick()
         ui.onNodeWithText("Nothing to do here. Add something below.").assertExists()
 

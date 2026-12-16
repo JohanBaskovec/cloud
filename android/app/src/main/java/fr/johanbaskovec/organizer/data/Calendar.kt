@@ -125,10 +125,10 @@ fun CalendarEvent.encrypted(key: ByteArray): WireEvent {
     return WireEvent(id, data, allDay, start, end, remindAt, seriesId, false, updatedAt)
 }
 
-/** null if it can't be decrypted: skipped, as on the website. */
-fun WireEvent.decrypted(key: ByteArray): CalendarEvent? {
+/** null if it can't be decrypted: skipped, as on the website. [old]: as for todos. */
+fun WireEvent.decrypted(key: ByteArray, old: List<ByteArray> = emptyList()): CalendarEvent? {
     if (deleted) return CalendarEvent(id, allDay = allDay, start = start, end = end, seriesId = seriesId, deleted = true, updatedAt = updatedAt)
-    return runCatching { secretJson.decodeFromString<EventSecret>(E2ee.decrypt(key, data, eventContext(id))) }.map {
+    return runCatching { secretJson.decodeFromString<EventSecret>(E2ee.decrypt(listOf(key) + old, data, eventContext(id))) }.map {
         // With the copies, the server's version of the times doesn't matter.
         val copied = it.start != null
         CalendarEvent(

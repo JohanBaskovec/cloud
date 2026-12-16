@@ -117,6 +117,18 @@ class CalendarRepository(
         return series to events.filter { it.seriesId == series.id }
     }
 
+    /** Every event goes again, as it is (the same version: it only changes key). */
+    override suspend fun encryptAgain(session: Session, first: Boolean): Boolean = withContext(io) {
+        dbLock.withLock {
+            if (first) db.transaction {
+                val queued = db.pending().mapTo(HashSet()) { it.id }
+                for (e in db.events()) if (!e.deleted && e.id !in queued) db.queue(LocalDb.Pending(LocalDb.Kind.EVENT, e.id, e.updatedAt))
+            }
+            refresh()
+            db.pendingCount() == 0
+        }
+    }
+
     suspend fun <T> withDb(block: (LocalDb) -> T): T = withContext(io) { dbLock.withLock { block(db) } }
 
     // ---- Sync ----
@@ -157,7 +169,7 @@ class CalendarRepository(
             events = sent.mapNotNull { db.event(it.id) }
         }
         val reply = api.calendarSync(CalendarSyncRequest(cursor, events.map { it.encrypted(key) }), session.token)
-        val incoming = reply.events.mapNotNull { it.decrypted(key) }
+        val incoming = reply.events.mapNotNull { it.decrypted(key, session.oldKeys) }
 
         val more = dbLock.withLock {
             if (account.session.value !== session) return false // logged out meanwhile

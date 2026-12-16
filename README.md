@@ -83,15 +83,24 @@ an event unseen.
   any device with the password can open it. Each encrypted value is bound to
   its record (`todo:<id>`, `calendar-event:<id>`, `note:<id>`), so the server can't swap
   values between records undetected.
-- **Recovery key:** 128 random bits shown once at registration (26 characters).
+- **Recovery key:** 128 random bits shown once at registration, and at each
+  password change (26 characters).
   It's the only way back in after a forgotten password: `/recover/*` unwraps
   the data key with it and wraps it again under the new password, and logs the
   other devices out. Nobody, including the server admin, can reset a password
   and keep the data.
 - **Changing the password**, logged in: `/password` needs the login key of
   the current password (a stolen session isn't enough; a wrong one counts as a
-  failed login). The app wraps the same data key under the new password; the
-  data and the recovery key don't change. That session stays, the others end.
+  failed login). The app makes a new data key and a new recovery key (the old
+  recovery key stops working), and sends the previous data keys encrypted with
+  the new one (`old_keys`): every device gets them with its session, to read
+  what isn't encrypted again yet. The app sends everything again encrypted
+  with the new key (todos and events as they are, notes with `same_note` so
+  they keep their date), then `/keys/done` makes the server forget the
+  previous keys: whoever had an old key or recovery key can no longer read the
+  data. An app older than this, or a server that doesn't say `key_change` in
+  `/prelogin`, keeps the same data key and recovery key. That session stays,
+  the others end.
 - **On the phone:** see android/README.md.
 - **Server:** SQLite runs with `secure_delete`, so deleted data is
   overwritten, not left in the database file. The page outside `/api` gets a

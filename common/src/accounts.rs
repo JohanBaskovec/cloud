@@ -45,6 +45,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{SqlitePool, migrate::Migrator};
 
 use crate::{
+    check_encrypted,
     error::AppError,
     server::{BoxError, env_or, open_sqlite, run_migrations},
 };
@@ -192,6 +193,7 @@ where
         .route("/recover/finish", post(recover_finish))
         .route("/invitations", post(invite))
         .route("/password", post(change_password))
+        .route("/keys/done", post(keys_done))
 }
 
 /// Returned after login and by `/me`: everything a device needs to unlock the
@@ -210,6 +212,16 @@ struct Me {
     /// (see `MAX_ACCOUNT_FAILURES`). Older apps ignore it.
     #[serde(skip_serializing_if = "Option::is_none")]
     device: Option<String>,
+    /// While the app re-encrypts the data after a new data key: the previous
+    /// keys, encrypted with the current one (see `ChangePassword`). Older apps
+    /// ignore it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    old_keys: Option<String>,
+}
+
+/// The previous data keys, as `Me` gives them: none if empty.
+fn old_keys(stored: String) -> Option<String> {
+    Some(stored).filter(|k| !k.is_empty())
 }
 
 /// A logged-in user. Use it as a handler argument to require authentication:
@@ -296,7 +308,8 @@ async fn prelogin(
             .fetch_optional(&accounts.0.db)
             .await?;
     let (salt, kdf) = row.unwrap_or_else(|| (accounts.fake_salt(&req.username), KDF.to_string()));
-    Ok(Json(serde_json::json!({ "salt": salt, "kdf": kdf })))
+    // "key_change": `/password` takes a new data key (the app checks before sending one).
+    Ok(Json(serde_json::json!({ "salt": salt, "kdf": kdf, "key_change": true })))
 }
 
 #[derive(Deserialize)]
@@ -384,7 +397,7 @@ async fn register(
 
     let jar = start_session(&accounts, jar, id).await?;
     let device = remember_device(&accounts, id, None).await?;
-    Ok((jar, Json(Me { id, username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key, admin, device: Some(device) })))
+    Ok((jar, Json(Me { id, username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key, admin, device: Some(device), old_keys: None })))
 }
 
 fn check_invitation_given(code: &str) -> Result<(), AppError> {
@@ -472,11 +485,12 @@ struct UserRow {
     wrapped_key: String,
     recovery_auth_hash: String,
     recovery_wrapped_key: String,
+    old_keys: String,
 }
 
 async fn find_user(accounts: &Accounts, username: &str) -> Result<Option<UserRow>, AppError> {
     Ok(sqlx::query_as(
-        "SELECT id, is_admin, username, auth_hash, salt, kdf, wrapped_key, recovery_auth_hash, recovery_wrapped_key
+        "SELECT id, is_admin, username, auth_hash, salt, kdf, wrapped_key, recovery_auth_hash, recovery_wrapped_key, old_keys
          FROM users WHERE username = ? AND salt != ''",
     )
     .bind(username.trim())
@@ -533,6 +547,7 @@ async fn login(
         wrapped_key: user.wrapped_key,
         admin: user.is_admin,
         device: Some(device),
+        old_keys: old_keys(user.old_keys),
     };
     Ok((jar, Json(me)))
 }
@@ -671,14 +686,14 @@ async fn me(
     jar: CookieJar,
     user: AuthUser,
 ) -> Result<(CookieJar, Json<Me>), AppError> {
-    let (salt, kdf, wrapped_key, admin): (String, String, String, bool) =
-        sqlx::query_as("SELECT salt, kdf, wrapped_key, is_admin FROM users WHERE id = ?")
+    let (salt, kdf, wrapped_key, admin, old): (String, String, String, bool, String) =
+        sqlx::query_as("SELECT salt, kdf, wrapped_key, is_admin, old_keys FROM users WHERE id = ?")
             .bind(user.id)
             .fetch_one(&accounts.0.db)
             .await?;
     let token = jar.get(&accounts.0.cookie_name).ok_or(AppError::Unauthorized)?.value().to_string();
     let jar = jar.add(accounts.lasting_session_cookie(token));
-    Ok((jar, Json(Me { id: user.id, username: user.username, salt, kdf, wrapped_key, admin, device: None })))
+    Ok((jar, Json(Me { id: user.id, username: user.username, salt, kdf, wrapped_key, admin, device: None, old_keys: old_keys(old) })))
 }
 
 #[derive(Deserialize)]
@@ -753,6 +768,8 @@ async fn recover_finish(
         wrapped_key: req.wrapped_key,
         admin: user.is_admin,
         device: Some(device),
+        // The same data key: the previous ones are still encrypted with it.
+        old_keys: old_keys(user.old_keys),
     };
     Ok((jar, Json(me)))
 }
@@ -766,13 +783,30 @@ struct ChangePassword {
     kdf: String,
     new_auth_key: String,
     wrapped_key: String,
+    /// With a new data key (apps that saw `key_change` in `/prelogin`): the
+    /// new recovery key's login key and the new data key locked by it, and the
+    /// previous data keys encrypted with the new one, which the app needs
+    /// until it has encrypted everything again (`/keys/done`). All three or none.
+    #[serde(default)]
+    recovery_auth: Option<String>,
+    #[serde(default)]
+    recovery_wrapped_key: Option<String>,
+    #[serde(default)]
+    old_keys: Option<String>,
 }
 
+/// Enough for a few hundred previous keys: a new password each time the
+/// previous one hadn't finished.
+const MAX_OLD_KEYS_LEN: usize = 16_384;
+
 /// A new password, for a logged-in user who knows the current one: new salt,
-/// login key, and the same data key locked by the new password (the app does
-/// that). This session stays; the other devices are logged out, and are no
-/// longer known devices. A wrong password counts as a failed login from this
-/// address.
+/// login key, and the data key locked by the new password (the app does
+/// that). Usually a new data key, and so a new recovery key: whoever had the
+/// previous ones (or the password) can no longer read what is written from
+/// now on, nor log in with the old recovery key. Older apps keep the same
+/// data key and recovery key. This session stays; the other devices are
+/// logged out, and are no longer known devices. A wrong password counts as a
+/// failed login from this address.
 async fn change_password(
     State(accounts): State<Accounts>,
     address: ClientAddress,
@@ -785,7 +819,18 @@ async fn change_password(
     check_b64("salt", &req.salt, SALT_LEN)?;
     check_b64("new_auth_key", &req.new_auth_key, AUTH_KEY_LEN)?;
     check_b64("wrapped_key", &req.wrapped_key, WRAPPED_KEY_LEN)?;
-    let (auth_hash, admin): (String, bool) = sqlx::query_as("SELECT auth_hash, is_admin FROM users WHERE id = ?")
+    let new_key = match (&req.recovery_auth, &req.recovery_wrapped_key, &req.old_keys) {
+        (Some(recovery_auth), Some(recovery_wrapped_key), Some(old_keys)) => {
+            check_b64("recovery_auth", recovery_auth, AUTH_KEY_LEN)?;
+            check_b64("recovery_wrapped_key", recovery_wrapped_key, WRAPPED_KEY_LEN)?;
+            check_encrypted("old_keys", old_keys, MAX_OLD_KEYS_LEN)?;
+            true
+        }
+        (None, None, None) => false,
+        _ => return Err(AppError::BadRequest("a new data key needs recovery_auth, recovery_wrapped_key and old_keys".into())),
+    };
+    let (auth_hash, admin, stored_old_keys): (String, bool, String) =
+        sqlx::query_as("SELECT auth_hash, is_admin, old_keys FROM users WHERE id = ?")
         .bind(user.id)
         .fetch_one(&accounts.0.db)
         .await?;
@@ -798,6 +843,10 @@ async fn change_password(
     let token = jar.get(&accounts.0.cookie_name).ok_or(AppError::Unauthorized)?.value().to_string();
 
     let new_hash = hash_secret(req.new_auth_key).await?;
+    let recovery_hash = match &req.recovery_auth {
+        Some(recovery_auth) => Some(hash_secret(recovery_auth.clone()).await?),
+        None => None,
+    };
     let mut tx = accounts.0.db.begin().await?;
     sqlx::query("UPDATE users SET auth_hash = ?, salt = ?, kdf = ?, wrapped_key = ? WHERE id = ?")
         .bind(&new_hash)
@@ -807,6 +856,15 @@ async fn change_password(
         .bind(user.id)
         .execute(&mut *tx)
         .await?;
+    if new_key {
+        sqlx::query("UPDATE users SET recovery_auth_hash = ?, recovery_wrapped_key = ?, old_keys = ? WHERE id = ?")
+            .bind(&recovery_hash)
+            .bind(&req.recovery_wrapped_key)
+            .bind(&req.old_keys)
+            .bind(user.id)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?")
         .bind(user.id)
         .bind(hash_token(&token))
@@ -814,7 +872,7 @@ async fn change_password(
         .await?;
     sqlx::query("DELETE FROM devices WHERE user_id = ?").bind(user.id).execute(&mut *tx).await?;
     tx.commit().await?;
-    tracing::info!("user {} changed their password", user.id);
+    tracing::info!("user {} changed their password{}", user.id, if new_key { " and data key" } else { "" });
     let device = remember_device(&accounts, user.id, None).await?;
     Ok(Json(Me {
         id: user.id,
@@ -824,7 +882,36 @@ async fn change_password(
         wrapped_key: req.wrapped_key,
         admin,
         device: Some(device),
+        old_keys: old_keys(if new_key { req.old_keys.unwrap_or_default() } else { stored_old_keys }),
     }))
+}
+
+#[derive(Deserialize)]
+struct KeysDone {
+    /// The previous keys as the app got them: if another password change
+    /// replaced them meanwhile, they stay.
+    old_keys: String,
+}
+
+/// After a new data key: the app has encrypted everything again with it, the
+/// previous keys are no longer needed. `{"done": false}` if they changed meanwhile.
+async fn keys_done(
+    State(accounts): State<Accounts>,
+    user: AuthUser,
+    Json(req): Json<KeysDone>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let done = !req.old_keys.is_empty()
+        && sqlx::query("UPDATE users SET old_keys = '' WHERE id = ? AND old_keys = ?")
+            .bind(user.id)
+            .bind(&req.old_keys)
+            .execute(&accounts.0.db)
+            .await?
+            .rows_affected()
+            > 0;
+    if done {
+        tracing::info!("user {} no longer needs their previous data keys", user.id);
+    }
+    Ok(Json(serde_json::json!({ "done": done })))
 }
 
 // ---- Helpers ----

@@ -82,6 +82,22 @@ class RulesTest {
         assertNotEquals(sealed, E2ee.encrypt(key, "été 🏖", "todo:1"))
     }
 
+    @Test fun `after a new data key, the previous ones go along, locked by it, and still open what they encrypted`() {
+        val (k1, k2, k3) = List(3) { E2ee.newDataKey() }
+        val locked = E2ee.lockOldKeys(k3, listOf(k2, k1))
+        assertTrue(locked.startsWith("v1."))
+        assertEquals(listOf(k2, k1).map { it.toList() }, E2ee.unlockOldKeys(k3, locked).map { it.toList() })
+        assertThrows(Exception::class.java) { E2ee.unlockOldKeys(k2, locked) }
+        // A value encrypted with a data key isn't a list of keys, even with the same key.
+        assertThrows(Exception::class.java) { E2ee.unlockOldKeys(k3, E2ee.encrypt(k3, "x".repeat(32), "todo:1")) }
+        val old = WireTodo("a", E2ee.encrypt(k1, """{"title":"before"}""", "todo:a"), updatedAt = 5000)
+        assertTrue(old.decrypted(k3).unreadable)
+        assertEquals("before", old.decrypted(k3, listOf(k2, k1)).title)
+        val event = CalendarEvent("e", "Dentist", start = "2026-12-18T10:00:00Z", end = "2026-12-18T11:00:00Z", updatedAt = 1)
+        assertNull(event.encrypted(k1).decrypted(k3))
+        assertEquals(event, event.encrypted(k1).decrypted(k3, listOf(k1)))
+    }
+
     @Test fun `a todo that can't be decrypted is shown as such, an old one gets defaults`() {
         val key = ByteArray(32)
         val broken = WireTodo("a", "v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", updatedAt = 5000).decrypted(key)

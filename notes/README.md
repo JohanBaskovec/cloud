@@ -11,7 +11,8 @@ searches, edits, creates and deletes offline. Every keystroke is stored there
 at once and put in an *outbox*, which a sync sends:
 
 1. **Push** the outbox, oldest first, with the REST API below: `POST` for new
-   notes, `PUT` with the version the edit is based on, `DELETE ?version=`.
+   notes, `PUT` with the version the edit is based on (with `same_note`: only
+   encrypted again with a new data key, the note keeps its date), `DELETE ?version=`.
 2. **Pull** `GET /notes`, sending a fingerprint of the versions the device has
    (`If-None-Match`, FNV-1a of `id:version` lines, computed the same way by the
    server). Nothing changed → `304`, a few bytes. Otherwise only notes whose

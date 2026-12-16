@@ -28,7 +28,7 @@
     <string name="error_passwords_differ">Les deux mots de passe ne sont pas identiques.</string>
     <string name="change_password">Changer de mot de passe</string>
     <string name="current_password">Mot de passe actuel</string>
-    <string name="change_password_explained">Vos données ne changent pas, votre clé de récupération non plus. Vos autres appareils seront déconnectés : reconnectez-vous-y avec le nouveau mot de passe.</string>
+    <string name="change_password_explained">Vos données changent aussi de clé, et vous recevez une nouvelle clé de récupération : l’ancienne ne marchera plus. Vos autres appareils seront déconnectés : reconnectez-vous-y avec le nouveau mot de passe.</string>
     <string name="change">Changer</string>
     <string name="changing_password">Changement…</string>
     <string name="password_changed">Le mot de passe a été changé.</string>
@@ -42,7 +42,7 @@
     <string name="username_rules">3 à 32 caractères : lettres, chiffres, _ - .</string>
     <string name="password_rules">Au moins 16 caractères, difficile à deviner. Quelques mots pris au hasard font un mot de passe solide et facile à retenir.</string>
     <string name="recovery_key">Clé de récupération</string>
-    <string name="recovery_key_where">Votre clé de récupération a été affichée à la création du compte. C’est le seul moyen de retrouver l’accès : personne ne peut réinitialiser votre mot de passe à votre place.</string>
+    <string name="recovery_key_where">Votre clé de récupération a été affichée à la création du compte, ou à votre dernier changement de mot de passe. C’est le seul moyen de retrouver l’accès : personne ne peut réinitialiser votre mot de passe à votre place.</string>
     <string name="recover_logs_out">Vos autres appareils seront déconnectés.</string>
     <string name="your_recovery_key">Votre clé de récupération</string>
     <string name="recovery_key_explained">Si vous oubliez votre mot de passe, cette clé est le seul moyen de récupérer vos données. Personne d’autre ne peut le réinitialiser pour vous.</string>
@@ -66,6 +66,7 @@
     <string name="error_no_session">Le serveur n’a pas ouvert de session.</string>
     <string name="error_offline">Vous êtes hors ligne. Connectez-vous à Internet et réessayez.</string>
     <string name="error_logged_out">Connectez-vous.</string>
+    <string name="error_password_change_unsure">La connexion a été perdue pendant le changement de mot de passe. Reconnectez-vous : avec le nouveau mot de passe, ou avec l’ancien s’il n’a pas été changé.</string>
     <string name="error_app_out_of_date">Cette application n’est plus à jour. Installez la dernière version.</string>
     <string name="error_strange_kdf">Le serveur a demandé une protection de votre mot de passe que ce téléphone ne peut pas calculer. Votre mot de passe n’a pas été envoyé.</string>
     <string name="error_weak_kdf">Le serveur a demandé une protection de votre mot de passe plus faible que ce que l’application accepte. Votre mot de passe n’a pas été envoyé.</string>

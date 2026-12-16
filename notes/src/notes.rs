@@ -33,6 +33,10 @@ pub struct UpdateNote {
     data: String,
     /// The version this edit is based on.
     version: i64,
+    /// The same note, encrypted again with a new data key (after a new
+    /// password): it keeps its date. Older apps don't send it.
+    #[serde(default)]
+    same_note: bool,
 }
 
 #[derive(Deserialize)]
@@ -121,15 +125,16 @@ pub async fn update(
     check_encrypted("data", &input.data, MAX_DATA_LEN)?;
     let id = id.to_lowercase();
     let updated: Option<Note> = sqlx::query_as(concat!(
-        "UPDATE notes SET data = ?, version = version + 1,
-                          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE id = ? AND user_id = ? AND version = ?
+        "UPDATE notes SET data = ?1, version = version + 1,
+                          updated_at = CASE WHEN ?5 THEN updated_at ELSE strftime('%Y-%m-%dT%H:%M:%fZ', 'now') END
+         WHERE id = ?2 AND user_id = ?3 AND version = ?4
          RETURNING ", note_columns!()
     ))
     .bind(&input.data)
     .bind(&id)
     .bind(user.id)
     .bind(input.version)
+    .bind(input.same_note)
     .fetch_optional(&state.db)
     .await?;
     if let Some(note) = updated {

@@ -301,6 +301,57 @@ with tempfile.TemporaryDirectory() as tmp:
         assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": newer_auth})[0] == 200
         step("a logged-in user changes the password with the current one; the other devices are logged out")
 
+        # ---- A new password with a new data key (the app does it when /prelogin says "key_change") ----
+        assert json.loads(request(PORTS["todo"], "/api/prelogin", {"username": user})[2])["key_change"] is True
+        here = session_of(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": newer_auth})[1])
+        assert "old_keys" not in json.loads(request(PORTS["todo"], "/api/me", cookie=here)[2])  # none until then
+        old_recovery_auth = db("SELECT recovery_auth_hash FROM users WHERE username = ?", user)
+        rotated_auth, rotated_key, rotated_recovery_auth, rotated_recovery_key = b64(32), b64(60), b64(32), b64(60)
+        old_keys = "v1." + b64(76)  # the previous data key, encrypted by the app with the new one
+        rotate = {"auth_key": newer_auth, "salt": b64(16), "kdf": KDF, "new_auth_key": rotated_auth, "wrapped_key": rotated_key,
+                  "recovery_auth": rotated_recovery_auth, "recovery_wrapped_key": rotated_recovery_key, "old_keys": old_keys}
+        for missing in ("recovery_auth", "recovery_wrapped_key", "old_keys"):  # all three or none
+            partial = {k: v for k, v in rotate.items() if k != missing}
+            assert request(PORTS["todo"], "/api/password", partial, cookie=here)[0] == 400, missing
+        assert request(PORTS["todo"], "/api/password", rotate | {"old_keys": "plain text"}, cookie=here)[0] == 400
+        assert request(PORTS["todo"], "/api/password", rotate | {"old_keys": "v1." + "A" * 20000}, cookie=here)[0] == 400
+        assert request(PORTS["todo"], "/api/password", rotate | {"recovery_wrapped_key": b64(12)}, cookie=here)[0] == 400
+        assert db("SELECT recovery_auth_hash FROM users WHERE username = ?", user) == old_recovery_auth  # nothing changed
+        status, _, body = request(PORTS["todo"], "/api/password", rotate, cookie=here)
+        assert status == 200 and json.loads(body)["old_keys"] == old_keys and json.loads(body)["wrapped_key"] == rotated_key, body
+        assert json.loads(request(PORTS["calendar"], "/api/me", cookie=here)[2])["old_keys"] == old_keys
+        # The previous recovery key no longer opens anything; the new one opens the new data key.
+        assert request(PORTS["todo"], "/api/recover/start", {"username": user, "recovery_auth": recovery_auth})[0] == 401
+        status, _, body = request(PORTS["todo"], "/api/recover/start", {"username": user, "recovery_auth": rotated_recovery_auth})
+        assert status == 200 and json.loads(body)["recovery_wrapped_key"] == rotated_recovery_key, body
+        # Another device logging in meanwhile gets the previous keys too, to read what isn't encrypted again yet.
+        status, headers, body = request(PORTS["todo"], "/api/login", {"username": user, "auth_key": rotated_auth})
+        assert status == 200 and json.loads(body)["old_keys"] == old_keys, body
+        phone = session_of(headers)
+        # A note encrypted again keeps its date (and gets a new version, as any change).
+        status, _, body = request(PORTS["notes"], "/api/notes", {"id": str(uuid.uuid4()), "data": "v1." + b64(40)}, cookie=here)
+        note = json.loads(body)
+        time.sleep(0.01)
+        status, _, body = request(PORTS["notes"], f"/api/notes/{note['id']}", {"data": "v1." + b64(40), "version": 1, "same_note": True},
+                                  cookie=here, method="PUT")
+        assert status == 200 and json.loads(body)["updated_at"] == note["updated_at"] and json.loads(body)["version"] == 2, body
+        status, _, body = request(PORTS["notes"], f"/api/notes/{note['id']}", {"data": "v1." + b64(40), "version": 2},
+                                  cookie=here, method="PUT")
+        assert status == 200 and json.loads(body)["updated_at"] > note["updated_at"], body  # an edit: a new date
+        # Done: only with the keys the app had (another new password meanwhile would have replaced them).
+        assert json.loads(request(PORTS["todo"], "/api/keys/done", {"old_keys": "v1." + b64(76)}, cookie=phone)[2]) == {"done": False}
+        assert request(PORTS["todo"], "/api/keys/done", {"old_keys": old_keys})[0] == 401
+        assert json.loads(request(PORTS["todo"], "/api/keys/done", {"old_keys": old_keys}, cookie=phone)[2]) == {"done": True}
+        assert json.loads(request(PORTS["todo"], "/api/keys/done", {"old_keys": old_keys}, cookie=phone)[2]) == {"done": False}
+        assert "old_keys" not in json.loads(request(PORTS["todo"], "/api/me", cookie=here)[2])
+        assert "old_keys" not in json.loads(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": rotated_auth})[2])
+        # An older app's new password: the data key and recovery key stay.
+        status, _, body = request(PORTS["todo"], "/api/password", change | {"auth_key": rotated_auth, "new_auth_key": newer_auth}, cookie=here)
+        assert status == 200 and "old_keys" not in json.loads(body), body
+        assert request(PORTS["todo"], "/api/recover/start", {"username": user, "recovery_auth": rotated_recovery_auth})[0] == 200
+        step("a new password with a new data key: a new recovery key, the old one stops working; the previous keys"
+             " stay for the devices until everything is encrypted again; a note encrypted again keeps its date")
+
         # ---- The calendar: a device syncing while others write misses nothing ----
         def cal_sync(cursor, changes=()):
             status, _, body = request(PORTS["calendar"], "/api/sync", {"cursor": cursor, "changes": list(changes)}, member_cookie)

@@ -35,6 +35,7 @@ object E2ee {
     private const val IV_BYTES = 12
     private const val TAG_BITS = 128
     private val KEY_AAD = "jb-apps data key v1".toByteArray()
+    private val OLD_KEYS_AAD = "jb-apps old data keys v1".toByteArray()
     private val random = SecureRandom()
 
     /** Key derivation for new passwords: Argon2id, 64 MiB, 3 passes, 1 lane. */
@@ -122,6 +123,22 @@ object E2ee {
     /** Unlock the data key. Throws if the unlock key is wrong. */
     fun unwrapDataKey(unlockKey: ByteArray, wrapped: String): ByteArray = open(unlockKey, fromB64url(wrapped), KEY_AAD)
 
+    /**
+     * After a new password, the data gets a new key. Until everything is
+     * encrypted again with it, the devices need the previous keys: the server
+     * keeps them locked by the new one ("v1.<base64url(iv | encrypted keys)>").
+     */
+    fun lockOldKeys(dataKey: ByteArray, oldKeys: List<ByteArray>): String =
+        "v1." + toB64url(seal(dataKey, oldKeys.fold(ByteArray(0)) { all, key -> all + key }, OLD_KEYS_AAD))
+
+    /** The previous keys. Throws if [dataKey] didn't lock them. */
+    fun unlockOldKeys(dataKey: ByteArray, locked: String): List<ByteArray> {
+        require(locked.startsWith("v1.")) { "unknown encryption format" }
+        val bytes = open(dataKey, fromB64url(locked.substring(3)), OLD_KEYS_AAD)
+        require(bytes.size % 32 == 0) { "not keys" }
+        return (bytes.indices step 32).map { bytes.copyOfRange(it, it + 32) }
+    }
+
     // ---- Recovery key: 128 random bits, written as 26 characters ----
     // Crockford base32: no I, L, O or U, so it's hard to misread or mistype.
 
@@ -155,6 +172,19 @@ object E2ee {
     fun decrypt(key: ByteArray, text: String, context: String): String {
         require(text.startsWith("v1.")) { "unknown encryption format" }
         return open(key, fromB64url(text.substring(3)), context.toByteArray()).decodeToString()
+    }
+
+    /** With the first of [keys] that opens it: the current data key, then the previous ones ([Session.oldKeys]). */
+    fun decrypt(keys: List<ByteArray>, text: String, context: String): String {
+        var error: Exception = IllegalArgumentException("no key")
+        for (key in keys) {
+            try {
+                return decrypt(key, text, context)
+            } catch (e: Exception) {
+                error = e
+            }
+        }
+        throw error
     }
 
     private fun seal(key: ByteArray, plain: ByteArray, aad: ByteArray): ByteArray {

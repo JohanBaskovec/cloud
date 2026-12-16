@@ -29,7 +29,7 @@
     <string name="error_passwords_differ">The two passwords aren’t the same.</string>
     <string name="change_password">Change the password</string>
     <string name="current_password">Current password</string>
-    <string name="change_password_explained">Your data stays as it is, and so does your recovery key. Your other devices will be logged out: log in there with the new password.</string>
+    <string name="change_password_explained">Your data gets a new key too, and you get a new recovery key: the old one will stop working. Your other devices will be logged out: log in there with the new password.</string>
     <string name="change">Change</string>
     <string name="changing_password">Changing…</string>
     <string name="password_changed">The password has been changed.</string>
@@ -43,7 +43,7 @@
     <string name="username_rules">3 to 32 characters: letters, digits, _ - .</string>
     <string name="password_rules">At least 16 characters, hard to guess. A few random words make a strong password that’s easy to remember.</string>
     <string name="recovery_key">Recovery key</string>
-    <string name="recovery_key_where">Your recovery key was shown when you created your account. It’s the only way back in: nobody can reset your password for you.</string>
+    <string name="recovery_key_where">Your recovery key was shown when you created your account, or when you last changed your password. It’s the only way back in: nobody can reset your password for you.</string>
     <string name="recover_logs_out">Your other devices will be logged out.</string>
     <string name="your_recovery_key">Your recovery key</string>
     <string name="recovery_key_explained">If you forget your password, this key is the only way to get your data back. Nobody else can reset it for you.</string>
@@ -67,6 +67,7 @@
     <string name="error_no_session">The server didn’t start a session.</string>
     <string name="error_offline">You’re offline. Connect to the internet and try again.</string>
     <string name="error_logged_out">Please log in.</string>
+    <string name="error_password_change_unsure">The connection was lost while changing the password. Please log in again: with the new password, or with the old one if it was not changed.</string>
     <string name="error_app_out_of_date">This app is out of date. Please install the latest version.</string>
     <string name="error_strange_kdf">The server asked for a protection of your password that this phone can’t compute. Your password wasn’t sent.</string>
     <string name="error_weak_kdf">The server asked for a weaker protection of your password than this app allows. Your password wasn’t sent.</string>

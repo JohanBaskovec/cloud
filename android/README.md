@@ -11,8 +11,8 @@ release on GitHub.
   which an administrator gets from the menu ("Invite someone"). Creating an
   account shows its recovery key once: with it, "Forgot
   your password?" sets a new password and the data stays readable (nobody else
-  can reset it). "Change the password", in the menu, needs the current one and
-  logs out the other devices. New passwords are typed twice, must be 16+ characters and hard
+  can reset it). "Change the password", in the menu, needs the current one, gives the
+  data a new key and shows a new recovery key, and logs out the other devices. New passwords are typed twice, must be 16+ characters and hard
   to guess (zxcvbn).
 - **Languages:** English and French, as the phone (or Android's per-app
   language setting) says; any other language gets English. The whole screen

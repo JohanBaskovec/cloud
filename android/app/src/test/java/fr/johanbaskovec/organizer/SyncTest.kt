@@ -49,7 +49,9 @@ class SyncTest {
         val allNotes get() = notes.data.value.notes
         fun note(start: String) = allNotes.single { it.body.startsWith(start) }
         suspend fun open() { repo.open(); calendar.open(); notes.open() }
-        suspend fun syncAll() = listOf(repo.sync(), calendar.sync(), notes.sync()).all { it }
+        suspend fun syncEach() = listOf(repo.sync(), calendar.sync(), notes.sync()).all { it }
+        /** As the app: after a new password, also what's still encrypted with the previous key. */
+        suspend fun syncAll() = syncEach() && account.finishKeyChange(::syncEach)
     }
 
     private suspend fun phone(name: String) = Phone(name).also { it.open(); it.account.login(user, password); assertTrue(it.syncAll()) }
@@ -331,31 +333,82 @@ class SyncTest {
         assertEquals("none", error { Phone("r2").apply { open() }.account.recover(user, key, newPassword) })
     }
 
-    @Test fun `9b changes the password, logged in - this phone goes on, the others log in again`() = runBlocking {
+    @Test fun `9b changes the password, logged in - new keys, this phone goes on, the others log in again`() = runBlocking {
         val current = System.getenv("E2E_NEW_PASSWORD")!!
         val other = "$current, puis un autre"
+        val recoveryFile = File(System.getenv("E2E_RECOVERY_FILE")!!)
         val a = Phone("c").apply { open(); account.login(user, current); assertTrue(syncAll()) }
         val b = Phone("d").apply { open(); account.login(user, current); assertTrue(syncAll()) }
         fun error(block: suspend () -> Unit) = runBlocking { runCatching { block() }.exceptionOrNull()?.message ?: "none" }
         assertTrue(error { a.account.changePassword("$current!", other) }.contains("The current password is wrong"))
         assertNotNull(a.account.session.value) // a wrong password doesn't log out
         assertTrue(error { a.account.changePassword(current, "short") }.contains("16 characters"))
+        // Written offline on the other phone before: it gets there later, with the new key.
+        b.offline = true
+        b.repo.addTodo("Written on D before the new password", DEFAULT_LIST)
+        b.offline = false
         val token = a.account.session.value!!.token
-        a.account.changePassword(current, other)
-        // This phone goes on, with the same session.
+        val oldKey = a.account.session.value!!.dataKey
+        val noteDates = a.allNotes.associate { it.id to it.updatedAt }
+        val oldRecovery = recoveryFile.readText()
+
+        val recovery = a.account.changePassword(current, other)!!
+        // This phone goes on, with the same session, a new data key and a new recovery key.
         assertEquals(token, a.account.session.value!!.token)
+        assertFalse(a.account.session.value!!.dataKey.contentEquals(oldKey))
+        assertTrue(Regex("([0-9A-Z]{4}-){6}[0-9A-Z]{2}").matches(recovery) && recovery != oldRecovery)
+        // A phone logging in meanwhile reads everything, with the previous key the server keeps for it.
+        Phone("e").apply {
+            open(); account.login(user, other); assertTrue(syncEach())
+            assertEquals(1, account.session.value!!.oldKeys.size)
+            assertEquals(a.todos.toSet(), todos.toSet())
+            assertEquals(a.events.toSet(), events.toSet())
+            assertEquals(a.allNotes.map { it.body }.toSet(), allNotes.map { it.body }.toSet())
+        }
+        // Everything is encrypted again with the new key; then the server forgets the previous one.
         assertTrue(a.syncAll())
-        // The other one is logged out; the old password no longer works, the new one does.
+        val newKey = a.account.session.value!!.dataKey
+        assertEquals(emptyList<ByteArray>(), a.account.session.value!!.oldKeys)
+        assertNull(a.account.session.value!!.lockedOldKeys)
+        val raw = kotlinx.serialization.json.Json
+        val reply = testApi(serverUrl!!).sync(SyncRequest(0, emptyList(), emptyList()), token)
+        val stored = reply.todos.filter { !it.deleted }.map { it.data to "todo:${it.id}" } +
+            reply.lists.filter { !it.deleted }.map { it.data to "todo-list:${it.id}" } +
+            testApi(calendarUrl!!).calendarSync(CalendarSyncRequest(0, emptyList()), token).events.filter { !it.deleted }
+                .map { it.data to "calendar-event:${it.id}" } +
+            raw.parseToJsonElement(testApi(notesUrl!!).notes(token, null).body).let { it as kotlinx.serialization.json.JsonArray }
+                .map { it as kotlinx.serialization.json.JsonObject }
+                .map { it["data"].toString().trim('"') to "note:${it["id"].toString().trim('"')}" }
+        assertEquals(setOf("todo", "todo-list", "calendar-event", "note"), stored.map { it.second.substringBefore(':') }.toSet())
+        for ((data, context) in stored) {
+            E2ee.decrypt(newKey, data, context)
+            assertThrows("$context still opens with the previous key", Exception::class.java) { E2ee.decrypt(oldKey, data, context) }
+        }
+        // The notes kept their dates: nothing changed but the key.
+        assertEquals(noteDates, a.allNotes.associate { it.id to it.updatedAt })
+        // The other phone is logged out; the old password no longer works, the new one does, and what it had
+        // written meanwhile gets there.
         b.repo.sync()
         assertNull(b.repo.session.value)
         assertTrue(error { Phone("x3").apply { open() }.account.login(user, current) }.contains("Wrong username or password"))
-        Phone("e").apply {
+        b.account.login(user, other)
+        assertTrue(b.syncAll())
+        // A phone without the previous key reads it all.
+        Phone("g").apply {
             open(); account.login(user, other); assertTrue(syncAll())
+            assertEquals(emptyList<ByteArray>(), account.session.value!!.oldKeys)
+            assertTrue(todos.any { it.title == "Written on D before the new password" })
+            assertTrue(a.syncAll())
             assertEquals(a.todos.toSet(), todos.toSet())
+            assertEquals(a.events.toSet(), events.toSet())
             assertEquals(a.allNotes.map { it.body }.toSet(), allNotes.map { it.body }.toSet())
+            assertTrue(todos.none { it.unreadable } && allNotes.none { it.unreadable })
         }
-        // The recovery key is the same. Back to the password the screen tests use.
-        a.account.changePassword(other, current)
+        // The previous recovery key no longer opens anything.
+        assertTrue(error { Phone("r3").apply { open() }.account.recover(user, oldRecovery, current) }.contains("Wrong username or recovery key"))
+        // Back to the password the screen tests use (another new key), with the recovery key they use.
+        recoveryFile.writeText(a.account.changePassword(other, current)!!)
+        assertTrue(a.syncAll())
         assertEquals("none", error { Phone("f").apply { open() }.account.login(user, current) })
     }
 }

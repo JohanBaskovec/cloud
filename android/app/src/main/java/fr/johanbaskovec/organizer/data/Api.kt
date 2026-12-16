@@ -16,7 +16,10 @@ import okhttp3.Response
 class OfflineError : Exception(Texts.get(R.string.error_offline))
 
 /** Not logged in (any more). */
-class AuthRequired(message: String) : Exception(message)
+open class AuthRequired(message: String) : Exception(message)
+
+/** The connection was lost while changing the password: changed or not, this phone can't tell which key to use. */
+class PasswordChangeUnsure : AuthRequired(Texts.get(R.string.error_password_change_unsure))
 
 /** The servers' JSON API. Calls block: use them off the main thread. */
 class Api(
@@ -28,7 +31,12 @@ class Api(
     private data class Prelogin(val username: String)
 
     @Serializable
-    private data class LoginKeys(val salt: String, val kdf: String)
+    private data class LoginKeys(
+        val salt: String,
+        val kdf: String,
+        /** The server takes a new data key with a new password (older ones don't say it). */
+        @SerialName("key_change") val keyChange: Boolean = false,
+    )
 
     @Serializable
     private data class Login(val username: String, @SerialName("auth_key") val authKey: String, val device: String? = null)
@@ -41,6 +49,8 @@ class Api(
         val admin: Boolean? = null,
         /** This phone's token for the account (servers before it don't send one). */
         val device: String? = null,
+        /** After a new data key, until everything is encrypted again: the previous ones, locked by it. */
+        @SerialName("old_keys") val oldKeys: String? = null,
     )
 
     @Serializable
@@ -85,7 +95,19 @@ class Api(
         val kdf: String,
         @SerialName("new_auth_key") val newAuthKey: String,
         @SerialName("wrapped_key") val wrappedKey: String,
+        @SerialName("recovery_auth") val recoveryAuth: String? = null,
+        @SerialName("recovery_wrapped_key") val recoveryWrappedKey: String? = null,
+        @SerialName("old_keys") val oldKeys: String? = null,
     )
+
+    /**
+     * After [changePassword]: this phone's new token for the account; with a
+     * new data key, the session that uses it and the new recovery key.
+     */
+    class PasswordChanged(val device: String?, val session: Session? = null, val recoveryKey: String? = null)
+
+    @Serializable
+    private data class KeysDone(@SerialName("old_keys") val oldKeys: String)
 
     /**
      * The password never leaves the phone: only a key derived from it does.
@@ -138,27 +160,58 @@ class Api(
 
     /**
      * A new password, for [session]'s user, who proves they know the [current]
-     * one. The data key, which this phone has, is locked with the new password:
-     * the data itself doesn't change, nor the recovery key. The session goes on;
-     * the other devices are logged out. Returns this phone's new token for the
-     * account ([Session.device]), if the server gives one.
+     * one, with a new data key, locked by the new password and a new recovery
+     * key; the previous keys go along, locked by the new one, until everything
+     * is encrypted again ([Account.finishKeyChange]). A server that can't take
+     * a new data key gets the same one, locked by the new password: the
+     * recovery key then stays. The session goes on; the other devices are
+     * logged out.
      */
-    fun changePassword(session: Session, current: String, newPassword: String): String? {
+    fun changePassword(session: Session, current: String, newPassword: String): PasswordChanged {
         val keys = json.decodeFromString<LoginKeys>(post("/prelogin", json.encodeToString(Prelogin(session.username)), null).first)
         val old = E2ee.passwordKeys(current, keys.salt, keys.kdf)
         val salt = E2ee.newSalt()
         val derived = E2ee.passwordKeys(newPassword, salt, E2ee.KDF)
-        val request = ChangePassword(old.authKey, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, session.dataKey))
-        return json.decodeFromString<Me>(post("/password", json.encodeToString(request), session.token).first).device
+        if (!keys.keyChange) {
+            val request = ChangePassword(old.authKey, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, session.dataKey))
+            return PasswordChanged(json.decodeFromString<Me>(post("/password", json.encodeToString(request), session.token).first).device)
+        }
+        val dataKey = E2ee.newDataKey()
+        val recovery = E2ee.newRecoveryKey()
+        val recoveryKeys = E2ee.recoveryKeys(recovery.bytes)
+        val oldKeys = listOf(session.dataKey) + session.oldKeys
+        val locked = E2ee.lockOldKeys(dataKey, oldKeys)
+        val request = ChangePassword(
+            old.authKey, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, dataKey),
+            recoveryKeys.authKey, E2ee.wrapDataKey(recoveryKeys.unlockKey, dataKey), locked,
+        )
+        val body = try {
+            post("/password", json.encodeToString(request), session.token).first
+        } catch (_: OfflineError) {
+            throw PasswordChangeUnsure() // logging in again answers
+        }
+        val me = json.decodeFromString<Me>(body)
+        val now = Session(session.userId, session.username, session.token, dataKey, oldKeys, locked, admin = session.admin, device = me.device)
+        return PasswordChanged(me.device, now, recovery.text)
+    }
+
+    /** Everything is encrypted with the new data key: the server can forget the previous ones ([locked]). */
+    fun keysDone(locked: String, token: String) {
+        post("/keys/done", json.encodeToString(KeysDone(locked)), token)
     }
 
     private fun session(body: String, token: String?, unlockKey: ByteArray): Session {
         val me = json.decodeFromString<Me>(body)
+        val dataKey = E2ee.unwrapDataKey(unlockKey, me.wrappedKey)
+        // Not locked by this data key: not the previous keys, nothing to do with them.
+        val oldKeys = me.oldKeys?.let { runCatching { E2ee.unlockOldKeys(dataKey, it) }.getOrNull() }
         return Session(
             userId = me.id,
             username = me.username,
             token = token ?: throw UserError(Texts.get(R.string.error_no_session)),
-            dataKey = E2ee.unwrapDataKey(unlockKey, me.wrappedKey),
+            dataKey = dataKey,
+            oldKeys = oldKeys ?: emptyList(),
+            lockedOldKeys = me.oldKeys.takeIf { oldKeys != null },
             admin = me.admin,
             device = me.device,
         )
@@ -190,8 +243,9 @@ class Api(
     fun createNote(id: String, data: String, token: String): Reply =
         call("POST", "/notes", json.encodeToString(NewNote(id, data)), token)
 
-    fun updateNote(id: String, data: String, version: Long, token: String): Reply =
-        call("PUT", "/notes/$id", json.encodeToString(UpdatedNote(data, version)), token)
+    /** [sameNote]: only encrypted again with a new data key, the note keeps its date. */
+    fun updateNote(id: String, data: String, version: Long, token: String, sameNote: Boolean = false): Reply =
+        call("PUT", "/notes/$id", json.encodeToString(UpdatedNote(data, version, sameNote)), token)
 
     fun deleteNote(id: String, version: Long, token: String): Reply =
         call("DELETE", "/notes/$id?version=$version", null, token)
@@ -200,7 +254,7 @@ class Api(
     private data class NewNote(val id: String, val data: String)
 
     @Serializable
-    private data class UpdatedNote(val data: String, val version: Long)
+    private data class UpdatedNote(val data: String, val version: Long, @SerialName("same_note") val sameNote: Boolean = false)
 
     /** Returns the answer's body, and the session token if the server set one. */
     private fun post(path: String, body: String, token: String?): Pair<String, String?> {
