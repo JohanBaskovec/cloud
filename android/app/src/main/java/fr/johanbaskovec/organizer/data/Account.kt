@@ -63,7 +63,8 @@ class Account(
     suspend fun login(username: String, password: String) {
         if (username.isBlank() || password.isEmpty()) throw UserError(Texts.get(R.string.error_fill_username_password))
         open()
-        start(withContext(Dispatchers.Default) { api.login(username.trim(), password) })
+        val device = withContext(io) { sessions.device(username) }
+        start(withContext(Dispatchers.Default) { api.login(username.trim(), password, device) })
     }
 
     /**
@@ -102,7 +103,8 @@ class Account(
         withContext(Dispatchers.Default) {
             Passwords.check(newPassword, session.username)
             try {
-                api.changePassword(session, current, newPassword)
+                val device = api.changePassword(session, current, newPassword)
+                if (device != null) withContext(io) { sessions.saveDevice(session.username, device) }
             } catch (e: AuthRequired) {
                 sessionEnded(session)
                 throw UserError(e.message ?: "")
@@ -142,6 +144,7 @@ class Account(
             lock.withLock {
                 for (store in data) store.loggedIn(session.userId)
                 sessions.save(session)
+                session.device?.let { sessions.saveDevice(session.username, it) }
                 sessions.admin = session.admin
                 _admin.value = session.admin
                 _loggedOutNotice.value = ""

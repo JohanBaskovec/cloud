@@ -1,7 +1,7 @@
 # Dev copy of organizer.johanbaskovec.fr, see deploy/dev/README.md. Behind the
 # dev password, except what "Organizer dev" uses: it can't enter the password.
-# The app's own login still protects the data; anyone can create an account,
-# as on the live servers.
+# The app's own login still protects the data; creating an account needs an
+# invitation, as on the live servers.
 server {
     listen 443 ssl;
     listen [::]:443 ssl;

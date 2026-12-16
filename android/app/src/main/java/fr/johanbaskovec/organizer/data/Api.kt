@@ -31,10 +31,17 @@ class Api(
     private data class LoginKeys(val salt: String, val kdf: String)
 
     @Serializable
-    private data class Login(val username: String, @SerialName("auth_key") val authKey: String)
+    private data class Login(val username: String, @SerialName("auth_key") val authKey: String, val device: String? = null)
 
     @Serializable
-    private data class Me(val id: Long, val username: String, @SerialName("wrapped_key") val wrappedKey: String, val admin: Boolean? = null)
+    private data class Me(
+        val id: Long,
+        val username: String,
+        @SerialName("wrapped_key") val wrappedKey: String,
+        val admin: Boolean? = null,
+        /** This phone's token for the account (servers before it don't send one). */
+        val device: String? = null,
+    )
 
     @Serializable
     private data class ErrorReply(val error: String)
@@ -80,11 +87,15 @@ class Api(
         @SerialName("wrapped_key") val wrappedKey: String,
     )
 
-    /** The password never leaves the phone: only a key derived from it does. Takes a few seconds. */
-    fun login(username: String, password: String): Session {
+    /**
+     * The password never leaves the phone: only a key derived from it does.
+     * Takes a few seconds. [device]: this phone's token for the account, if it
+     * logged into it before ([Session.device]).
+     */
+    fun login(username: String, password: String, device: String? = null): Session {
         val keys = json.decodeFromString<LoginKeys>(post("/prelogin", json.encodeToString(Prelogin(username)), null).first)
         val derived = E2ee.passwordKeys(password, keys.salt, keys.kdf)
-        val (body, token) = post("/login", json.encodeToString(Login(username, derived.authKey)), null)
+        val (body, token) = post("/login", json.encodeToString(Login(username, derived.authKey, device)), null)
         return session(body, token, derived.unlockKey)
     }
 
@@ -129,15 +140,16 @@ class Api(
      * A new password, for [session]'s user, who proves they know the [current]
      * one. The data key, which this phone has, is locked with the new password:
      * the data itself doesn't change, nor the recovery key. The session goes on;
-     * the other devices are logged out.
+     * the other devices are logged out. Returns this phone's new token for the
+     * account ([Session.device]), if the server gives one.
      */
-    fun changePassword(session: Session, current: String, newPassword: String) {
+    fun changePassword(session: Session, current: String, newPassword: String): String? {
         val keys = json.decodeFromString<LoginKeys>(post("/prelogin", json.encodeToString(Prelogin(session.username)), null).first)
         val old = E2ee.passwordKeys(current, keys.salt, keys.kdf)
         val salt = E2ee.newSalt()
         val derived = E2ee.passwordKeys(newPassword, salt, E2ee.KDF)
         val request = ChangePassword(old.authKey, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, session.dataKey))
-        post("/password", json.encodeToString(request), session.token)
+        return json.decodeFromString<Me>(post("/password", json.encodeToString(request), session.token).first).device
     }
 
     private fun session(body: String, token: String?, unlockKey: ByteArray): Session {
@@ -148,6 +160,7 @@ class Api(
             token = token ?: throw UserError(Texts.get(R.string.error_no_session)),
             dataKey = E2ee.unwrapDataKey(unlockKey, me.wrappedKey),
             admin = me.admin,
+            device = me.device,
         )
     }
 
@@ -213,6 +226,7 @@ class Api(
             reply.code == 403 && text?.contains("invitation is not valid") == true -> Texts.get(R.string.error_invitation_invalid)
             reply.code == 403 && text?.contains("current password") == true -> Texts.get(R.string.error_wrong_current_password)
             reply.code == 403 && text?.contains("administrator") == true -> Texts.get(R.string.error_not_admin)
+            reply.code == 429 && text?.contains("new devices") == true -> Texts.get(R.string.error_account_protected)
             reply.code == 429 && text?.contains("failed attempts") == true -> Texts.get(R.string.error_too_many_failures)
             reply.code == 429 -> Texts.get(R.string.error_too_many_requests)
             reply.code >= 500 -> Texts.get(R.string.error_server, reply.code)

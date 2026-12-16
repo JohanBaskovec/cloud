@@ -59,6 +59,7 @@
     <string name="error_not_a_recovery_key">Ce n’est pas une clé de récupération (26 lettres et chiffres).</string>
     <string name="error_username_taken">Ce nom d’utilisateur est déjà pris.</string>
     <string name="error_username_rules">Le nom d’utilisateur doit faire 3 à 32 caractères : lettres, chiffres, _ - .</string>
+    <string name="error_account_protected">Trop de mots de passe erronés pour ce compte depuis de nouveaux appareils. Réessayez dans une heure, depuis un téléphone déjà utilisé pour ce compte, ou avec votre clé de récupération (« Mot de passe oublié ? »).</string>
     <string name="error_too_many_failures">Trop d’essais ratés depuis cette connexion. Réessayez dans une heure.</string>
     <string name="error_too_many_requests">Trop d’essais. Réessayez plus tard.</string>
     <string name="error_server">Le serveur a répondu par une erreur (%1$d).</string>

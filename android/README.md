@@ -38,7 +38,9 @@ release on GitHub.
   through Google or Mozilla. A reminder added on another device less than half
   an hour before it's due may come late, after the next background sync.
 - **On the phone:** the session and the data key are encrypted with a key from
-  the Android Keystore. The todos, events and notes themselves are stored
+  the Android Keystore. The server's token for this phone in each account it
+  logged into stays after logging out, so that it can still log in while
+  someone else guesses passwords (`SessionStore.device`). The todos, events and notes themselves are stored
   decrypted, in the app's private storage (protected by Android's own storage encryption). The app is
   left out of Android backups. Logging out deletes all of it.
 

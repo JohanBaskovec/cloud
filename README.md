@@ -67,8 +67,16 @@ an event unseen.
   according to zxcvbn (checked by the app).
 - **Guessing online:** nginx limits logins per IP (10/min); on top of that an
   address (IPv6: its /64) is refused for an hour after 10 failed logins, even
-  with the right password. Never the account: anyone could then lock its owner
-  out by typing wrong passwords. Successful logins don't use up the tries.
+  with the right password. Successful logins don't use up the tries. Against
+  guessing from many addresses, an account refuses *new devices* for an hour
+  after 20 failed logins from new devices (names that don't exist alike, so
+  the answer doesn't tell them apart). Each device gets a token for the
+  account when it logs in (stored hashed, forgotten after a year unused): with
+  it, the account's own phones still log in, so nobody can lock its owner out;
+  the recovery key works too. A new password or the recovery key forgets the
+  other devices' tokens.
+- **Registering** checks the invitation first: without one, the server
+  doesn't say whether a name is taken.
 - **Data key:** a random AES-256-GCM key encrypts the data. The server stores
   it only wrapped (encrypted) by the unlock key, and by the recovery key, so
   any device with the password can open it. Each encrypted value is bound to

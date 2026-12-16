@@ -106,13 +106,17 @@ with tempfile.TemporaryDirectory() as tmp:
         status, headers, body = request(PORTS["todo"], "/api/register", account)
         assert status == 200 and json.loads(body)["kdf"] == KDF and json.loads(body)["admin"], (status, body)
         cookie = session_of(headers)
-        assert request(PORTS["todo"], "/api/register", account)[0] == 409
+        device = json.loads(body)["device"]
+        assert re.fullmatch(r"[0-9a-f]{64}", device), body  # this device's token for the account
+        status, _, body = request(PORTS["todo"], "/api/register", account)
+        assert status == 403 and "invitation" in body, (status, body)  # not "taken": that needs an invitation
         for port in PORTS.values():  # one session for the three
             assert request(port, "/api/me", cookie=cookie)[0] == 200
         assert json.loads(request(PORTS["todo"], "/api/prelogin", {"username": user})[2])["salt"] == account["salt"]
         fake = json.loads(request(PORTS["todo"], "/api/prelogin", {"username": "nobody-here"})[2])
         assert fake == json.loads(request(PORTS["notes"], "/api/prelogin", {"username": "nobody-here"})[2]), fake
-        step("an account: registered once, one session for the three apps; unknown names get a stable fake salt")
+        step("an account: registered once, one session for the three apps; unknown names get a stable fake salt;"
+             " without an invitation, nobody learns which names are taken")
 
         # ---- Other accounts: by invitation only ----
         def new_account(**extra):
@@ -164,8 +168,8 @@ with tempfile.TemporaryDirectory() as tmp:
         step("the calendar still takes the reminder schedules of app 0.3 (ignored); unencrypted data is refused")
 
         # ---- Too many failed logins block that address for a while, not the account ----
-        def login(address, key=auth, name=user):
-            return request(PORTS["todo"], "/api/login", {"username": name, "auth_key": key}, address=address)
+        def login(address, key=auth, name=user):  # a known device: the account's own limit doesn't concern it
+            return request(PORTS["todo"], "/api/login", {"username": name, "auth_key": key, "device": device}, address=address)
         guesser = "203.0.113.7"
         for i in range(3):
             assert login(guesser)[0] == 200  # logging in doesn't use up the tries
@@ -186,6 +190,34 @@ with tempfile.TemporaryDirectory() as tmp:
         assert login(guesser)[0] == 200
         assert db("SELECT COUNT(*) FROM login_failures WHERE address = ?", guesser) == [(0,)]  # nothing left to remember
         step("10 wrong logins from one address block it (even the right key) for an hour, IPv6 by /64; never the account")
+
+        # ---- Guessing from many addresses: the account's known devices still get in ----
+        def login_from(address, key=auth, name=user, device=None):
+            return request(PORTS["todo"], "/api/login", {"username": name, "auth_key": key} | ({"device": device} if device else {}),
+                           address=address)
+        status, _, body = login_from("192.0.2.1", device=device)
+        assert status == 200 and json.loads(body)["device"] == device, body  # a known device keeps its token
+        status, _, body = login_from("192.0.2.2")
+        assert status == 200 and json.loads(body)["device"] not in (device, None), body  # a new one gets its own
+        for i in range(20):  # each address far below its own limit
+            assert login_from(f"192.0.2.{10 + i}", b64(32))[0] == 401, i
+        for i in range(20):
+            assert login_from(f"192.0.2.{50 + i}", b64(32), name="nobody-at-all")[0] == 401, i
+        status, _, body = login_from("192.0.2.100")
+        assert status == 429 and "new devices" in body, (status, body)  # even the right key, from a new device
+        status, _, body = login_from("192.0.2.101", name="nobody-at-all")
+        assert status == 429 and "new devices" in body, (status, body)  # the same for a name that doesn't exist
+        assert login_from("192.0.2.100", b64(32), device=device)[0] == 401  # a known device's guess isn't refused...
+        status, headers, _ = login_from("192.0.2.100", device=device)
+        assert status == 200, status  # ...and it logs in, from any address
+        cookie = session_of(headers)
+        assert login_from("192.0.2.100", device="0" * 64)[0] == 429  # a made-up token is no device
+        assert db("SELECT failures FROM login_failures WHERE address = '192.0.2.100'") == [(1,)]  # the refusals didn't count, the guess did
+        db("UPDATE account_failures SET since = since - 3600")
+        assert login_from("192.0.2.102")[0] == 200
+        assert db("SELECT COUNT(*) FROM devices WHERE token_hash = ?", device) == [(0,)]  # only a hash
+        step("20 wrong logins for an account from new devices, from any addresses, block new devices for an hour;"
+             " not the devices that logged into it, and unknown names alike")
 
         # ---- Sessions are renewed by using them ----
         token_hash = hashlib.sha256(cookie.encode()).hexdigest()
@@ -220,6 +252,8 @@ with tempfile.TemporaryDirectory() as tmp:
             "wrapped_key": b64(60)})
         assert status == 200, status
         assert request(PORTS["todo"], "/api/me", cookie=other)[0] == 401  # logged out everywhere else
+        assert json.loads(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth, "device": device},
+                                  address="192.0.2.200")[2])["device"] != device  # no longer a known device
         assert request(PORTS["todo"], "/api/me", cookie=session_of(headers))[0] == 200
         assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": auth})[0] == 401
         assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth})[0] == 200
@@ -238,6 +272,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert request(PORTS["todo"], "/api/password", change | {"kdf": ""}, cookie=here)[0] == 400
         status, headers, body = request(PORTS["todo"], "/api/password", change, cookie=here)
         assert status == 200 and json.loads(body)["wrapped_key"] == newer_key, (status, body)
+        assert re.fullmatch(r"[0-9a-f]{64}", json.loads(body)["device"]), body  # this device's new token
+        assert db("SELECT COUNT(*) FROM devices d JOIN users u ON u.id = d.user_id WHERE u.username = ?", user) == [(1,)]
         assert "Set-Cookie" not in headers  # the same session goes on
         status, _, body = request(PORTS["todo"], "/api/me", cookie=here)
         assert status == 200 and json.loads(body)["wrapped_key"] == newer_key, body

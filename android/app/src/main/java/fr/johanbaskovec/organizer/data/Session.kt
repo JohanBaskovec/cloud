@@ -20,7 +20,15 @@ import javax.crypto.spec.GCMParameterSpec
  * the session.
  */
 @Serializable
-class Session(val userId: Long, val username: String, val token: String, val dataKey: ByteArray, @Transient val admin: Boolean? = null)
+class Session(
+    val userId: Long,
+    val username: String,
+    val token: String,
+    val dataKey: ByteArray,
+    @Transient val admin: Boolean? = null,
+    /** The server's token for this phone in this account, after a login: see [SessionStore.device]. */
+    @Transient val device: String? = null,
+)
 
 /** Encrypts the session for storage. */
 interface Vault {
@@ -76,7 +84,21 @@ class SessionStore(context: Context, private val vault: Vault, name: String = "s
         prefs.edit(commit = true) { putString("session", Base64.encodeToString(sealed, Base64.NO_WRAP)) }
     }
 
+    /** Logging out keeps the [device] tokens. */
     fun clear() = prefs.edit(commit = true) { remove("session"); remove("admin") }
+
+    /**
+     * The token the server gave this phone for [username]'s account, sent with
+     * the next logins: too many wrong passwords from other devices (someone
+     * guessing) don't block this one. Kept after logging out, for logging in
+     * again. It doesn't open anything by itself (the password is still needed),
+     * so it isn't encrypted.
+     */
+    fun device(username: String): String? = prefs.getString(deviceKey(username), null)
+
+    fun saveDevice(username: String, token: String) = prefs.edit(commit = true) { putString(deviceKey(username), token) }
+
+    private fun deviceKey(username: String) = "device:" + username.trim().lowercase()
 
     /** May the account invite people? null: not known (an older version's session). Nothing secret. */
     var admin: Boolean?

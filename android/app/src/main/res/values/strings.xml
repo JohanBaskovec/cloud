@@ -60,6 +60,7 @@
     <string name="error_not_a_recovery_key">That doesn’t look like a recovery key (26 letters and digits).</string>
     <string name="error_username_taken">This username is already taken.</string>
     <string name="error_username_rules">The username must be 3 to 32 characters: letters, digits, _ - .</string>
+    <string name="error_account_protected">Too many wrong passwords for this account from new devices. Please try again in an hour, from a phone already used for this account, or with your recovery key (“Forgot your password?”).</string>
     <string name="error_too_many_failures">Too many failed attempts from this connection. Please try again in an hour.</string>
     <string name="error_too_many_requests">Too many attempts. Please try again later.</string>
     <string name="error_server">The server answered with an error (%1$d).</string>

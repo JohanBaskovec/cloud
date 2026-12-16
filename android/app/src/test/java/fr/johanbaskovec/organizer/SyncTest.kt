@@ -75,7 +75,8 @@ class SyncTest {
         assertEquals(user, w.account.session.value!!.username)
         assertEquals(true, w.account.admin.value)
         val w2 = Phone("w2").apply { open() }
-        assertTrue(runCatching { w2.account.register(user, password, "") {} }.exceptionOrNull()!!.message!!.contains("already taken"))
+        // Without an invitation, the server doesn't say whether the name is taken.
+        assertTrue(runCatching { w2.account.register(user, password, "") {} }.exceptionOrNull()!!.message!!.startsWith("You need an invitation"))
 
         // The others: with an invitation of the administrator's.
         val member = "$user-family"
@@ -84,6 +85,7 @@ class SyncTest {
         assertTrue(join("ABCD-EFGH-JKMN").startsWith("This invitation code isn’t valid"))
         val invitation = w.account.invite()
         assertTrue(invitation.code, Regex("[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}").matches(invitation.code))
+        assertTrue(runCatching { w2.account.register(user, password, invitation.code) {} }.exceptionOrNull()!!.message!!.contains("already taken"))
         assertEquals("joined", join(" ${invitation.code.lowercase()} "))
         assertEquals(false, w2.account.admin.value)
         assertTrue(runCatching { w2.account.invite() }.exceptionOrNull()!!.message!!.startsWith("Only an administrator"))
@@ -173,6 +175,9 @@ class SyncTest {
 
     @Test fun `5 logged out elsewhere - unsent changes are kept until the same account is back`() = runBlocking {
         val a = phone("c")
+        fun device() = SessionStore(ApplicationProvider.getApplicationContext(), PlainVault, "c").device(user)
+        val device = device()
+        assertNotNull("the server gave this phone a token for the account", device)
         a.offline = true
         a.repo.addTodo("Typed while logged out", DEFAULT_LIST)
         a.offline = false
@@ -181,6 +186,7 @@ class SyncTest {
         assertNull(a.repo.session.value)
         assertTrue(a.account.loggedOutNotice.value.contains("logged out"))
         a.account.login(user, password)
+        assertEquals("sent back: a known device", device, device())
         assertTrue(a.repo.sync())
         assertEquals(0, a.repo.status.value.pending)
         assertTrue(a.todos.any { it.title == "Typed while logged out" })
@@ -188,6 +194,7 @@ class SyncTest {
         a.account.logout()
         assertEquals(0, a.db.todos().size)
         assertNull(Phone("c").also { it.open() }.repo.session.value)
+        assertEquals("kept after logging out", device, device())
     }
 
     // ---- Calendar and notes: the same account, their own servers ----
