@@ -98,20 +98,22 @@ GitHub: Settings > Environments > New environment `release`:
 - **Environment secrets:** `ANDROID_KEYSTORE` (the key, as text) and
   `ANDROID_KEYSTORE_PASSWORD`, added below.
 
-Then the key, on a computer with Java (`keytool`) and GitHub's `gh`, or on an
-Android phone in [Termux](https://termux.dev) (from F-Droid; the Play Store's
-is out of date), after `pkg install openjdk-17 gh`:
+Then the key, with `openssl` and GitHub's `gh`, on a computer or on an Android
+phone in [Termux](https://termux.dev) (from F-Droid; the Play Store's is out of
+date), after `pkg install openssl-tool gh`:
 
-    keytool -genkeypair -keystore organizer-release.p12 -storetype PKCS12 \
-        -alias organizer -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=Organizer"
+    openssl req -x509 -newkey rsa:4096 -noenc -keyout key.pem -out cert.pem -days 36500 -subj "/CN=Organizer"
+    openssl pkcs12 -export -inkey key.pem -in cert.pem -name organizer -out organizer-release.p12    # asks for the password
+    rm key.pem cert.pem
     base64 -w0 organizer-release.p12 >organizer-release.p12.txt    # macOS: base64 -i organizer-release.p12 -o organizer-release.p12.txt
     gh auth login
     gh secret set ANDROID_KEYSTORE --env release --repo JohanBaskovec/cloud <organizer-release.p12.txt
     gh secret set ANDROID_KEYSTORE_PASSWORD --env release --repo JohanBaskovec/cloud    # asks for it
 
-`keytool` asks for the password. Keep the text of `organizer-release.p12.txt`
-and the password in a password manager (a secure note is enough: about 5 KB of
-text). In Termux, `termux-setup-storage` then
+(Java's `keytool -genkeypair -storetype PKCS12 ...` makes the same kind of file.)
+
+Keep the text of `organizer-release.p12.txt` and the password in a password
+manager (a secure note is enough: about 6 KB of text). In Termux, `termux-setup-storage` then
 `cp organizer-release.p12.txt ~/storage/downloads/` makes it reachable by other
 apps. Then delete every copy, and log `gh` out:
 
