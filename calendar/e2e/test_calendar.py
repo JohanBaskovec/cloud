@@ -72,7 +72,8 @@ def at(hour, minute=0, day=TODAY):
     return dt.datetime.combine(day, dt.time(hour, minute))
 
 
-SECRETS = ["Dentist", "Call", "Gym", "Holiday", "Bring the X-rays", PASSWORD]
+# "Gym with its quote: three letters alone turn up by chance in encrypted data.
+SECRETS = ["Dentist", "Call", '"Gym', "Holiday", "Bring the X-rays", PASSWORD]
 
 
 def server_events(playwright, context):

@@ -230,8 +230,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
         cal.evaluate("h => location.hash = h", f"#day/{DAY.isoformat()}")
         expect(cal.locator("#view")).to_contain_text("Dentist 🦷 (moved)")
         raw = server_raw(cal, "/api/sync")
-        for secret in ("Dentist", "Gym", "Réunion", "X-rays", "weekly"):
-            assert secret not in raw, f"the calendar's server can read {secret!r}"
+        # With its quote: three letters alone turn up by chance in encrypted data, once in about 400 runs.
+        for secret in ("Dentist", '"Gym', "Réunion", "X-rays", "weekly"):
+            assert secret not in raw, f"the calendar's server can read {secret!r}: {raw}"
         step("the calendar website shows the app's events: moved, one occurrence changed, deleted, a new repeating one")
 
         bodies = {n["body"]: n for n in stored(notes)}
