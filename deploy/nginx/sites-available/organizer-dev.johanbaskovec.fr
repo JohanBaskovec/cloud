@@ -21,7 +21,7 @@ server {
         proxy_pass http://127.0.0.1:3100$1;
         include snippets/dev-api.conf;
     }
-    location ~ ^/todo(/api/(?:prelogin|login|register|recover/start|recover/finish))$ {
+    location ~ ^/todo(/api/(?:prelogin|login|register|recover/start|recover/finish|password))$ {
         limit_req zone=login burst=10 nodelay;
         proxy_pass http://127.0.0.1:3100$1;
         include snippets/dev-api.conf;

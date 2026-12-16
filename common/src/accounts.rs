@@ -8,8 +8,8 @@
 //! from it (see its `data/E2ee.kt`): a login key, sent here instead of the password,
 //! and an unlock key that never leaves the device. The user's data key is
 //! stored here only in locked ("wrapped") form, so the server can't decrypt
-//! anything. A recovery key, shown once at registration, can replace a
-//! forgotten password.
+//! anything. A logged-in user can change the password (`change_password`); a
+//! recovery key, shown once at registration, can replace a forgotten one.
 //!
 //! Accounts are made by invitation (`invite`): only an administrator can
 //! invite, with a one-time code that the new user types in the app. The very
@@ -173,6 +173,7 @@ where
         .route("/recover/start", post(recover_start))
         .route("/recover/finish", post(recover_finish))
         .route("/invitations", post(invite))
+        .route("/password", post(change_password))
 }
 
 /// Returned after login and by `/me`: everything a device needs to unlock the
@@ -549,6 +550,63 @@ async fn recover_finish(
     let jar = start_session(&accounts, jar, user.id).await?;
     let me = Me { id: user.id, username: user.username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key, admin: user.is_admin };
     Ok((jar, Json(me)))
+}
+
+#[derive(Deserialize)]
+struct ChangePassword {
+    /// The login key of the current password: a stolen session alone can't change it.
+    auth_key: String,
+    salt: String,
+    #[serde(default)]
+    kdf: String,
+    new_auth_key: String,
+    wrapped_key: String,
+}
+
+/// A new password, for a logged-in user who knows the current one: new salt,
+/// login key, and the same data key locked by the new password (the app does
+/// that). This session stays; the other devices are logged out. A wrong
+/// password counts as a failed login.
+async fn change_password(
+    State(accounts): State<Accounts>,
+    jar: CookieJar,
+    user: AuthUser,
+    Json(req): Json<ChangePassword>,
+) -> Result<Json<Me>, AppError> {
+    check_kdf(&req.kdf)?;
+    check_b64("auth_key", &req.auth_key, AUTH_KEY_LEN)?;
+    check_b64("salt", &req.salt, SALT_LEN)?;
+    check_b64("new_auth_key", &req.new_auth_key, AUTH_KEY_LEN)?;
+    check_b64("wrapped_key", &req.wrapped_key, WRAPPED_KEY_LEN)?;
+    let (auth_hash, admin): (String, bool) = sqlx::query_as("SELECT auth_hash, is_admin FROM users WHERE id = ?")
+        .bind(user.id)
+        .fetch_one(&accounts.0.db)
+        .await?;
+    count_login_attempt(&accounts, user.id).await?;
+    if !verify_secret(req.auth_key, auth_hash).await? {
+        // Not 401: the session is still good, only the password is wrong.
+        return Err(AppError::Forbidden("the current password is wrong".into()));
+    }
+    let token = jar.get(&accounts.0.cookie_name).ok_or(AppError::Unauthorized)?.value().to_string();
+
+    let new_hash = hash_secret(req.new_auth_key).await?;
+    let mut tx = accounts.0.db.begin().await?;
+    sqlx::query("UPDATE users SET auth_hash = ?, salt = ?, kdf = ?, wrapped_key = ?, failed_logins = 0 WHERE id = ?")
+        .bind(&new_hash)
+        .bind(&req.salt)
+        .bind(KDF)
+        .bind(&req.wrapped_key)
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?")
+        .bind(user.id)
+        .bind(hash_token(&token))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    tracing::info!("user {} changed their password", user.id);
+    Ok(Json(Me { id: user.id, username: user.username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key, admin }))
 }
 
 // ---- Helpers ----

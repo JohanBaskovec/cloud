@@ -209,6 +209,28 @@ with tempfile.TemporaryDirectory() as tmp:
         assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": auth})[0] == 401
         assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth})[0] == 200
         step("the recovery key sets a new password and logs the other devices out")
+
+        # ---- Changing the password, logged in ----
+        here = session_of(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth})[1])
+        elsewhere = session_of(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth})[1])
+        newer_auth, newer_salt, newer_key = b64(32), b64(16), b64(60)
+        change = {"auth_key": new_auth, "salt": newer_salt, "kdf": KDF, "new_auth_key": newer_auth, "wrapped_key": newer_key}
+        assert request(PORTS["todo"], "/api/password", change)[0] == 401  # not logged in
+        status, _, body = request(PORTS["todo"], "/api/password", change | {"auth_key": b64(32)}, cookie=here)
+        assert status == 403 and "current password is wrong" in body, (status, body)
+        assert request(PORTS["todo"], "/api/me", cookie=here)[0] == 200  # a wrong password doesn't end the session
+        assert request(PORTS["todo"], "/api/password", change | {"wrapped_key": b64(12)}, cookie=here)[0] == 400
+        assert request(PORTS["todo"], "/api/password", change | {"kdf": ""}, cookie=here)[0] == 400
+        status, headers, body = request(PORTS["todo"], "/api/password", change, cookie=here)
+        assert status == 200 and json.loads(body)["wrapped_key"] == newer_key, (status, body)
+        assert "Set-Cookie" not in headers  # the same session goes on
+        status, _, body = request(PORTS["todo"], "/api/me", cookie=here)
+        assert status == 200 and json.loads(body)["wrapped_key"] == newer_key, body
+        assert request(PORTS["todo"], "/api/me", cookie=elsewhere)[0] == 401
+        assert json.loads(request(PORTS["todo"], "/api/prelogin", {"username": user})[2])["salt"] == newer_salt
+        assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth})[0] == 401
+        assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": newer_auth})[0] == 200
+        step("a logged-in user changes the password with the current one; the other devices are logged out")
     finally:
         for server in servers:
             server.terminate()

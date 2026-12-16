@@ -11,7 +11,8 @@ release on GitHub.
   which an administrator gets from the menu ("Invite someone"). Creating an
   account shows its recovery key once: with it, "Forgot
   your password?" sets a new password and the data stays readable (nobody else
-  can reset it). New passwords are typed twice, must be 16+ characters and hard
+  can reset it). "Change the password", in the menu, needs the current one and
+  logs out the other devices. New passwords are typed twice, must be 16+ characters and hard
   to guess (zxcvbn).
 - **Languages:** English and French, as the phone (or Android's per-app
   language setting) says; any other language gets English. The whole screen
@@ -143,7 +144,8 @@ then runs the app's code (under Robolectric, no phone needed) against them
 (`SyncTest`, then `ScreensTest`): one phone creates an account, its todos,
 events (repeating ones too) and notes; others read and change them, offline
 too, with merges and conflicts; the servers can't read any of it; the recovery
-key sets a new password; then the same on the app's screens. The rules (dates,
+key sets a new password, and so does the current one; then the same on the
+app's screens. The rules (dates,
 repeat rules, series edits, notes merging, encryption), the reminders and the
 languages are also tested on their own:
 

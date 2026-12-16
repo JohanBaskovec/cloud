@@ -46,6 +46,12 @@ sealed interface InviteState {
     data class Failed(val message: String) : InviteState
 }
 
+/** The password change page, while it's open. */
+sealed interface PasswordChange {
+    data class Editing(val busy: Boolean = false, val error: String = "") : PasswordChange
+    data object Done : PasswordChange
+}
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val app = app as App
     val account = this.app.account
@@ -70,6 +76,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** The invitation dialog (administrators), while it's open. */
     val invitation = MutableStateFlow<InviteState?>(null)
 
+    /** The password change page, while it's open. */
+    val passwordChange = MutableStateFlow<PasswordChange?>(null)
+
     /** The three apps' sync, as one: the worst state, all the changes still to send. */
     val status: StateFlow<SyncStatus> = combine(repository.status, calendar.status, notes.status) { a, b, c ->
         val all = listOf(a, b, c)
@@ -87,8 +96,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             calendar.open()
             notes.open()
         }
-        // Logged out: an open invitation dialog belongs to the account that left.
-        viewModelScope.launch { account.session.collect { if (it == null) invitation.value = null } }
+        // Logged out: the invitation dialog and the password page belong to the account that left.
+        viewModelScope.launch {
+            account.session.collect {
+                if (it == null) {
+                    invitation.value = null
+                    passwordChange.value = null
+                }
+            }
+        }
     }
 
     fun openTab(value: Tab) {
@@ -168,6 +184,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeInvitation() {
         invitation.value = null
+    }
+
+    fun openPasswordChange() {
+        passwordChange.value = PasswordChange.Editing()
+    }
+
+    fun changePassword(current: String, password: String, again: String) {
+        if ((passwordChange.value as? PasswordChange.Editing)?.busy != false) return
+        passwordChange.value = PasswordChange.Editing(busy = true)
+        viewModelScope.launch {
+            val result = try {
+                sameTwice(password, again)
+                account.changePassword(current, password)
+                PasswordChange.Done
+            } catch (e: Exception) {
+                val known = e is UserError || e is OfflineError
+                PasswordChange.Editing(error = if (known) e.message!! else Texts.get(R.string.error_unexpected, e.message ?: e.toString()))
+            }
+            // Closed meanwhile (logged out): stays closed.
+            if (passwordChange.value != null) passwordChange.value = result
+        }
+    }
+
+    fun closePasswordChange() {
+        if ((passwordChange.value as? PasswordChange.Editing)?.busy != true) passwordChange.value = null
     }
 
     // Edits run in the app's scope, so they finish even if the screen closes.

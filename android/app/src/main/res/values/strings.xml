@@ -27,6 +27,13 @@
     <string name="confirm_password">Confirm the password</string>
     <string name="confirm_new_password">Confirm the new password</string>
     <string name="error_passwords_differ">The two passwords aren’t the same.</string>
+    <string name="change_password">Change the password</string>
+    <string name="current_password">Current password</string>
+    <string name="change_password_explained">Your data stays as it is, and so does your recovery key. Your other devices will be logged out: log in there with the new password.</string>
+    <string name="change">Change</string>
+    <string name="changing_password">Changing…</string>
+    <string name="password_changed">The password has been changed.</string>
+    <string name="error_wrong_current_password">The current password is wrong.</string>
     <string name="forgot_password">Forgot your password?</string>
     <string name="reset_password">Reset your password</string>
     <string name="set_new_password">Set the new password</string>

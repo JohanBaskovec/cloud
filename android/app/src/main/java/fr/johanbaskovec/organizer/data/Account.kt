@@ -93,6 +93,24 @@ class Account(
     }
 
     /**
+     * A new password, with the [current] one. This phone stays logged in; the
+     * other devices are logged out and log in again with the new password.
+     */
+    suspend fun changePassword(current: String, newPassword: String) {
+        val session = _session.value ?: throw UserError(Texts.get(R.string.error_logged_out))
+        if (current.isEmpty() || newPassword.isEmpty()) throw UserError(Texts.get(R.string.error_fill_all))
+        withContext(Dispatchers.Default) {
+            Passwords.check(newPassword, session.username)
+            try {
+                api.changePassword(session, current, newPassword)
+            } catch (e: AuthRequired) {
+                sessionEnded(session)
+                throw UserError(e.message ?: "")
+            }
+        }
+    }
+
+    /**
      * A new invitation, for an administrator. The answer also tells whether
      * this account is one: the menu item stays only for them.
      */

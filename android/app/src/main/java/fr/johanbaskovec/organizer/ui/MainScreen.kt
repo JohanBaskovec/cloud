@@ -56,12 +56,18 @@ fun MainScreen(model: MainViewModel, todos: Todos, username: String, allowNotifi
     val status by model.status.collectAsStateWithLifecycle()
     val admin by model.account.admin.collectAsStateWithLifecycle()
     val invitation by model.invitation.collectAsStateWithLifecycle()
+    val passwordChange by model.passwordChange.collectAsStateWithLifecycle()
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
+    passwordChange?.let {
+        ChangePasswordScreen(it, model::changePassword, model::closePasswordChange)
+        return
+    }
     val account = AccountActions(
         username, status,
         onSync = { model.sync() },
         onLogout = { if (status.pending > 0) confirmLogout = true else model.logout() },
         onInvite = if (admin != false) model::invite else null, // not known yet: the server says
+        onChangePassword = model::openPasswordChange,
     )
 
     Scaffold(
@@ -163,9 +169,10 @@ private val Tab.icon get() = when (this) {
     Tab.NOTES -> R.drawable.ic_notes
 }
 
-/** What every tab's menu ends with: sync, invite (administrators), log out (for the three apps at once). */
+/** What every tab's menu ends with: sync, invite (administrators), password, log out (for the three apps at once). */
 class AccountActions(
     val username: String, val status: SyncStatus, val onSync: () -> Unit, val onLogout: () -> Unit, val onInvite: (() -> Unit)? = null,
+    val onChangePassword: (() -> Unit)? = null,
 )
 
 /** The last items of a tab's menu; [close] closes the menu. */
@@ -179,6 +186,7 @@ fun AccountMenuItems(account: AccountActions, close: () -> Unit) {
         }
     }, { close(); account.onSync() })
     account.onInvite?.let { invite -> DropdownMenuItem({ Text(stringResource(R.string.invite_someone)) }, { close(); invite() }) }
+    account.onChangePassword?.let { change -> DropdownMenuItem({ Text(stringResource(R.string.change_password)) }, { close(); change() }) }
     DropdownMenuItem({ Text(stringResource(R.string.log_out_user, account.username)) }, { close(); account.onLogout() })
 }
 

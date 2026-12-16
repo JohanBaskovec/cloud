@@ -95,6 +95,24 @@ class ScreensTest {
         ui.onNodeWithText("Continue").assertIsEnabled().performClick()
         waitForText("Nothing to do here. Add something below.")
         assertEquals(name, app.account.session.value!!.username)
+        // A new password, with the current one.
+        ui.onNodeWithContentDescription("Menu").performClick()
+        ui.onNodeWithText("Change the password").performClick()
+        waitForText("Current password")
+        ui.onNodeWithText("Current password").performTextInput("$password, pas celui-là")
+        ui.onNodeWithText("New password").performTextInput("$password, encore un autre")
+        ui.onNodeWithText("Confirm the new password").performTextInput("$password, encore un autre")
+        shot("change-password")
+        ui.onNodeWithText("Change").performClick()
+        waitFor("the answer", 60) { ui.onAllNodesWithText("The current password is wrong.").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(name, app.account.session.value!!.username) // still logged in
+        ui.onNodeWithText("Current password").performTextClearance()
+        ui.onNodeWithText("Current password").performTextInput("$password, mais pas le même")
+        ui.onNodeWithText("Change").performClick()
+        waitFor("the new password", 60) { ui.onAllNodesWithText("The password has been changed.").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Close").performClick()
+        ui.onNodeWithText("Nothing to do here. Add something below.").assertExists()
+
         ui.onNodeWithContentDescription("Menu").performClick()
         waitForText("Log out", substring = true)
         ui.onNodeWithText("Invite someone").assertDoesNotExist() // not an administrator

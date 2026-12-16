@@ -31,15 +31,15 @@ server {
         include snippets/proxy-app.conf;
     }
 
-    # Login, registration, password reset: brute-force protection.
-    location ~ ^/todo(/api/(?:login|register|recover/start|recover/finish))$ {
+    # Login, registration, password reset and change: brute-force protection.
+    location ~ ^/todo(/api/(?:login|register|recover/start|recover/finish|password))$ {
         limit_req zone=login burst=10 nodelay;
         error_page 429 = @too_many;
         proxy_pass http://127.0.0.1:3000$1;
         include snippets/proxy-app.conf;
     }
     # The app only does that through /todo/.
-    location ~ ^/(?:calendar|notes)/api/(?:prelogin|login|register|recover/) {
+    location ~ ^/(?:calendar|notes)/api/(?:prelogin|login|register|recover/|password) {
         return 404;
     }
 

@@ -96,6 +96,37 @@ private fun PasswordField(
     keyboardActions = KeyboardActions(onGo = { onDone?.invoke() }),
 )
 
+/** Logged in: a new password, with the current one. Then [close] goes back to the app. */
+@Composable
+fun ChangePasswordScreen(state: PasswordChange, onChange: (String, String, String) -> Unit, close: () -> Unit) {
+    // Not saved: passwords must not be written anywhere.
+    var current by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    val editing = state as? PasswordChange.Editing
+    val busy = editing?.busy == true
+    BackHandler(enabled = !busy, onBack = close)
+    val submit = { onChange(current, password, again) }
+    AuthPage(stringResource(R.string.change_password)) {
+        if (editing == null) {
+            Text(stringResource(R.string.password_changed))
+            Hint(stringResource(R.string.change_password_explained))
+            Button(close, Modifier.fillMaxWidth()) { Text(stringResource(R.string.close)) }
+            return@AuthPage
+        }
+        Hint(stringResource(R.string.change_password_explained))
+        PasswordField(current, { current = it }, stringResource(R.string.current_password), !busy, new = false, null)
+        PasswordField(password, { password = it }, stringResource(R.string.new_password), !busy, new = true, null)
+        PasswordField(again, { again = it }, stringResource(R.string.confirm_new_password), !busy, new = true, submit)
+        Hint(stringResource(R.string.password_rules))
+        Error(editing.error)
+        Button(submit, Modifier.fillMaxWidth(), enabled = !busy) {
+            Text(stringResource(if (busy) R.string.changing_password else R.string.change))
+        }
+        TextButton(close, enabled = !busy) { Text(stringResource(R.string.back)) }
+    }
+}
+
 @Composable
 private fun Error(text: String) {
     if (text.isNotEmpty()) Text(text, color = MaterialTheme.colorScheme.error)

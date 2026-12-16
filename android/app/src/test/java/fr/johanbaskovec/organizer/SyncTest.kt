@@ -323,4 +323,32 @@ class SyncTest {
         // The recovery key still works afterwards: it's the same one.
         assertEquals("none", error { Phone("r2").apply { open() }.account.recover(user, key, newPassword) })
     }
+
+    @Test fun `9b changes the password, logged in - this phone goes on, the others log in again`() = runBlocking {
+        val current = System.getenv("E2E_NEW_PASSWORD")!!
+        val other = "$current, puis un autre"
+        val a = Phone("c").apply { open(); account.login(user, current); assertTrue(syncAll()) }
+        val b = Phone("d").apply { open(); account.login(user, current); assertTrue(syncAll()) }
+        fun error(block: suspend () -> Unit) = runBlocking { runCatching { block() }.exceptionOrNull()?.message ?: "none" }
+        assertTrue(error { a.account.changePassword("$current!", other) }.contains("The current password is wrong"))
+        assertNotNull(a.account.session.value) // a wrong password doesn't log out
+        assertTrue(error { a.account.changePassword(current, "short") }.contains("16 characters"))
+        val token = a.account.session.value!!.token
+        a.account.changePassword(current, other)
+        // This phone goes on, with the same session.
+        assertEquals(token, a.account.session.value!!.token)
+        assertTrue(a.syncAll())
+        // The other one is logged out; the old password no longer works, the new one does.
+        b.repo.sync()
+        assertNull(b.repo.session.value)
+        assertTrue(error { Phone("x3").apply { open() }.account.login(user, current) }.contains("Wrong username or password"))
+        Phone("e").apply {
+            open(); account.login(user, other); assertTrue(syncAll())
+            assertEquals(a.todos.toSet(), todos.toSet())
+            assertEquals(a.allNotes.map { it.body }.toSet(), allNotes.map { it.body }.toSet())
+        }
+        // The recovery key is the same. Back to the password the screen tests use.
+        a.account.changePassword(other, current)
+        assertEquals("none", error { Phone("f").apply { open() }.account.login(user, current) })
+    }
 }

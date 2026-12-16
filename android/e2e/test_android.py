@@ -118,7 +118,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert status == 200 and "organizer.apk" in page, (status, page[:200])
         assert get(f"http://localhost:{DEV}/")[0] == 401, "the dev page needs the dev password"
         # What the app uses gets through to the servers, without the dev password: their answer, not nginx's.
-        for path in ("/todo/api/sync", "/todo/api/invitations", "/todo/api/logout", "/calendar/api/sync", "/notes/api/notes"):
+        for path in ("/todo/api/sync", "/todo/api/invitations", "/todo/api/password", "/todo/api/logout", "/calendar/api/sync", "/notes/api/notes"):
             req = urllib.request.Request(f"http://localhost:{DEV}{path}", data=b"{}", headers={"Content-Type": "application/json"},
                                          method="GET" if path.endswith("/notes") else "POST")
             try:
@@ -129,7 +129,7 @@ with tempfile.TemporaryDirectory() as tmp:
         step("nginx, as on the server: one address, the page with the link to the app, each server under its prefix")
         gradle("*SyncTest", tmp, LIVE)
         step("an account made on one phone; its todos, events and notes read and changed on others, offline too;"
-             " the servers can't read them; a new password with the recovery key")
+             " the servers can't read them; a new password with the recovery key, or the current one")
         gradle("*ScreensTest", tmp, DEV)
         step("on the app's screens, as Organizer dev: an account created, a day with the app, a forgotten password")
     finally:

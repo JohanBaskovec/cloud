@@ -26,6 +26,13 @@
     <string name="confirm_password">Confirmez le mot de passe</string>
     <string name="confirm_new_password">Confirmez le nouveau mot de passe</string>
     <string name="error_passwords_differ">Les deux mots de passe ne sont pas identiques.</string>
+    <string name="change_password">Changer de mot de passe</string>
+    <string name="current_password">Mot de passe actuel</string>
+    <string name="change_password_explained">Vos données ne changent pas, votre clé de récupération non plus. Vos autres appareils seront déconnectés : reconnectez-vous-y avec le nouveau mot de passe.</string>
+    <string name="change">Changer</string>
+    <string name="changing_password">Changement…</string>
+    <string name="password_changed">Le mot de passe a été changé.</string>
+    <string name="error_wrong_current_password">Le mot de passe actuel est incorrect.</string>
     <string name="forgot_password">Mot de passe oublié ?</string>
     <string name="reset_password">Nouveau mot de passe</string>
     <string name="set_new_password">Changer le mot de passe</string>

@@ -71,6 +71,15 @@ class Api(
         @SerialName("wrapped_key") val wrappedKey: String,
     )
 
+    @Serializable
+    private data class ChangePassword(
+        @SerialName("auth_key") val authKey: String,
+        val salt: String,
+        val kdf: String,
+        @SerialName("new_auth_key") val newAuthKey: String,
+        @SerialName("wrapped_key") val wrappedKey: String,
+    )
+
     /** The password never leaves the phone: only a key derived from it does. Takes a few seconds. */
     fun login(username: String, password: String): Session {
         val keys = json.decodeFromString<LoginKeys>(post("/prelogin", json.encodeToString(Prelogin(username)), null).first)
@@ -114,6 +123,21 @@ class Api(
         val request = RecoverFinish(username, recovery.authKey, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, dataKey))
         val (body, token) = post("/recover/finish", json.encodeToString(request), null)
         return session(body, token, derived.unlockKey)
+    }
+
+    /**
+     * A new password, for [session]'s user, who proves they know the [current]
+     * one. The data key, which this phone has, is locked with the new password:
+     * the data itself doesn't change, nor the recovery key. The session goes on;
+     * the other devices are logged out.
+     */
+    fun changePassword(session: Session, current: String, newPassword: String) {
+        val keys = json.decodeFromString<LoginKeys>(post("/prelogin", json.encodeToString(Prelogin(session.username)), null).first)
+        val old = E2ee.passwordKeys(current, keys.salt, keys.kdf)
+        val salt = E2ee.newSalt()
+        val derived = E2ee.passwordKeys(newPassword, salt, E2ee.KDF)
+        val request = ChangePassword(old.authKey, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, session.dataKey))
+        post("/password", json.encodeToString(request), session.token)
     }
 
     private fun session(body: String, token: String?, unlockKey: ByteArray): Session {
@@ -187,6 +211,7 @@ class Api(
             reply.code == 400 && text?.contains("out of date") == true -> Texts.get(R.string.error_app_out_of_date)
             reply.code == 403 && text?.contains("invitation is needed") == true -> Texts.get(R.string.error_invitation_needed)
             reply.code == 403 && text?.contains("invitation is not valid") == true -> Texts.get(R.string.error_invitation_invalid)
+            reply.code == 403 && text?.contains("current password") == true -> Texts.get(R.string.error_wrong_current_password)
             reply.code == 403 && text?.contains("administrator") == true -> Texts.get(R.string.error_not_admin)
             reply.code == 429 && text?.contains("15 minutes") == true -> Texts.get(R.string.error_account_locked)
             reply.code == 429 -> Texts.get(R.string.error_too_many_requests)

@@ -74,6 +74,10 @@ which the app still sends (a later version could stop).
   the data key with it and wraps it again under the new password, and logs the
   other devices out. Nobody, including the server admin, can reset a password
   and keep the data.
+- **Changing the password**, logged in: `/password` needs the login key of
+  the current password (a stolen session isn't enough; a wrong one counts as a
+  failed login). The app wraps the same data key under the new password; the
+  data and the recovery key don't change. That session stays, the others end.
 - **On the phone:** see android/README.md.
 - **Server:** SQLite runs with `secure_delete`, so deleted data is
   overwritten, not left in the database file. The page outside `/api` gets a
