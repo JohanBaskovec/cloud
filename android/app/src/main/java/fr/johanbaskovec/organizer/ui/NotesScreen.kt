@@ -345,7 +345,8 @@ private fun NoteEditor(
                 else -> {
                     Toolbar { change -> type(change(text)) }
                     TextField(
-                        text, ::type, Modifier.fillMaxSize().semantics { contentDescription = "Note text" },
+                        // The space on top: the copy/paste menu opens above the first line without covering the buttons.
+                        text, ::type, Modifier.fillMaxSize().padding(top = 48.dp).semantics { contentDescription = "Note text" },
                         placeholder = { Text("Write in Markdown…") },
                         keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
                         colors = TextFieldDefaults.colors(
