@@ -65,6 +65,18 @@ def new_note(page, text):
     saved(page)
 
 
+def click_during_sync(page, locator):
+    """A sync redraws the list while the mouse button is down: the click must still count."""
+    locator.hover()
+    page.mouse.down()
+    page.evaluate("""async () => {
+        const { bus } = await import("/store.js");
+        bus.dispatchEvent(new CustomEvent("change", { detail: { put: [], removed: [] } }));
+    }""")
+    page.wait_for_timeout(500)
+    page.mouse.up()
+
+
 def open_note(page, text):
     link = page.locator("#note-list a", has_text=text).first
     link.click()
@@ -287,6 +299,10 @@ with sync_playwright() as p:
     a.reload()
     expect(a.locator("#note-list li")).to_have_count(2)
     step("delete a note")
+
+    click_during_sync(a, a.locator("#note-list a", has_text=SECRET).first)
+    expect(a.locator("#editor")).to_have_value(re.compile("^# " + re.escape(SECRET)))
+    step("a sync that redraws the list during a click doesn't lose it")
 
     # ---- Phone layout ----
     phone = browser.new_context(viewport={"width": 390, "height": 800}, has_touch=True,

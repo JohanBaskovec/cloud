@@ -89,6 +89,18 @@ def server_events(playwright, context):
     return sorted((e["start"], e["end"]) for e in events)
 
 
+def click_during_sync(page, locator):
+    """A sync redraws the list while the mouse button is down: the click must still count."""
+    locator.hover()
+    page.mouse.down()
+    page.evaluate("""async () => {
+        const { bus } = await import("/store.js");
+        bus.dispatchEvent(new Event("change"));
+    }""")
+    page.wait_for_timeout(500)
+    page.mouse.up()
+
+
 def wait_synced(page):
     expect(page.locator("#sync-status")).to_have_text("", timeout=15_000)
 
@@ -131,6 +143,12 @@ with sync_playwright() as p:
     a.click("#editor button[type=submit]")
     expect(a.locator(".tg-event", has_text="Gym")).to_be_visible()
     step("tapping an empty slot starts a new event at that hour")
+
+    click_during_sync(a, a.locator(".tg-event", has_text="Gym"))
+    expect(a.locator("#editor")).to_be_visible()
+    a.click("#cancel-event")
+    dialog_entries_gone(a)
+    step("a sync that redraws the day during a click doesn't lose it")
 
     # Android's back button closes what's open instead of leaving the app.
     a.click("#add")

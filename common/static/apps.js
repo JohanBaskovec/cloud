@@ -105,3 +105,40 @@ export function afterBack(fn) {
   if (backSteps || traversing) waiting.push(fn);
   else fn();
 }
+
+// ---- Redrawing without losing a click ----
+//
+// A click is a press and a release on the same element. If a sync redraws the
+// list in between, the element is gone and nothing happens. So redraws that
+// the user didn't cause wait for the release:
+//
+//   store.bus.addEventListener("change", () => afterPress(reload));
+
+let pressed = false;
+let pressTimer = 0;
+const afterRelease = new Set();
+
+function released() {
+  clearTimeout(pressTimer);
+  pressed = false;
+  // After the click event, which follows the release.
+  setTimeout(() => {
+    if (pressed) return; // pressed again already: at the next release
+    const fns = [...afterRelease];
+    afterRelease.clear();
+    for (const fn of fns) fn();
+  });
+}
+
+addEventListener("pointerdown", () => {
+  pressed = true;
+  clearTimeout(pressTimer);
+  pressTimer = setTimeout(released, 1000); // a long press, or the release was elsewhere
+}, true);
+for (const type of ["pointerup", "pointercancel"]) addEventListener(type, released, true);
+
+/// Run `fn` now, or after the click if the mouse button is down (once, however often it's asked).
+export function afterPress(fn) {
+  if (pressed || afterRelease.has(fn)) afterRelease.add(fn);
+  else fn();
+}

@@ -7,7 +7,7 @@ import * as auth from "/auth.js";
 import * as store from "/store.js";
 import * as dates from "/dates.js";
 import { makeSortable, dragging } from "/drag.js";
-import { appLinks, closeOnBack, afterBack } from "/apps.js";
+import { appLinks, closeOnBack, afterBack, afterPress } from "/apps.js";
 
 const $ = (sel) => document.querySelector(sel);
 const { DEFAULT_LIST } = store;
@@ -266,8 +266,8 @@ async function reload() {
   state.lists = listsInOrder(lists);
   render();
 }
-store.bus.addEventListener("change", reload);
-setInterval(render, 60_000); // "Today 14:00" becomes overdue as time passes
+store.bus.addEventListener("change", () => afterPress(reload));
+setInterval(() => afterPress(render), 60_000); // "Today 14:00" becomes overdue as time passes
 
 // ---- Editing ----
 

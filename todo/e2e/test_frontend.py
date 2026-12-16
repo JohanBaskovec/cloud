@@ -127,6 +127,18 @@ def edit(page, title, **fields):
     expect(page.locator("#editor")).to_be_hidden()
 
 
+def click_during_sync(page, locator):
+    """A sync redraws the list while the mouse button is down: the click must still count."""
+    locator.hover()
+    page.mouse.down()
+    page.evaluate("""async () => {
+        const { bus } = await import("/store.js");
+        bus.dispatchEvent(new Event("change"));
+    }""")
+    page.wait_for_timeout(500)
+    page.mouse.up()
+
+
 def dialog_entries_gone(page):
     """Wait until the history entry of a closed dialog is removed (see apps.js)."""
     for _ in range(100):
@@ -430,6 +442,12 @@ with sync_playwright() as p:
     expect(page.locator("#list-dialog [name=name]")).to_have_value("Groceries for the week")
     page.click("#cancel-list")
     step("rename a list (Rename button, or tap the open list's tab)")
+
+    click_during_sync(page, row(page, "Free-range eggs").get_by_role("button", name="Edit", exact=True))
+    expect(page.locator("#editor")).to_be_visible()
+    page.click("#cancel-todo")
+    dialog_entries_gone(page)
+    step("a sync that redraws the list during a click doesn't lose it")
 
     # Android's back button closes what's open instead of leaving the app.
     url = page.url

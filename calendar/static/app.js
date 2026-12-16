@@ -3,7 +3,7 @@ import * as store from "/store.js";
 import * as v from "/views.js";
 import { expandAll } from "/recurrence.js";
 import * as series from "/series.js";
-import { appLinks, closeOnBack, afterBack } from "/apps.js";
+import { appLinks, closeOnBack, afterBack, afterPress } from "/apps.js";
 
 const $ = (sel) => document.querySelector(sel);
 const viewRoot = $("#view");
@@ -135,8 +135,8 @@ async function reload() {
   state.events = await store.allEvents();
   render();
 }
-store.bus.addEventListener("change", reload);
-setInterval(() => state.view !== "month" && render(), 60_000); // move the "now" line
+store.bus.addEventListener("change", () => afterPress(reload));
+setInterval(() => state.view !== "month" && afterPress(render), 60_000); // move the "now" line
 
 function showSyncStatus() {
   const { state: s, pending, lastSync } = store.status;

@@ -5,7 +5,7 @@
 
 import * as auth from "/auth.js";
 import * as store from "/store.js";
-import { appLinks } from "/apps.js";
+import { appLinks, afterPress } from "/apps.js";
 import { renderMarkdown, toggleTask, wrap, toggleLinePrefix, continueList, summary } from "/editor.js";
 import { isEmpty, normalizeTag, hasTag, uniqueTags, allTags, matches, byPinnedThenRecent } from "/model.js";
 
@@ -216,7 +216,7 @@ function renderTagFilter(tags) {
 let listTimer;
 function renderListSoon() {
   clearTimeout(listTimer);
-  listTimer = setTimeout(renderList, 300);
+  listTimer = setTimeout(() => afterPress(renderList), 300);
 }
 
 $("#search").addEventListener("input", renderList);
