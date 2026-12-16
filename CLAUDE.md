@@ -46,4 +46,3 @@ proxy: `-Dhttps.proxyHost=... -Dhttps.proxyPort=...`.
   version: keep the APIs compatible with it.
 - For every APK given to a phone, raise `versionCode` in `android/app/build.gradle.kts`.
 - Commit messages: `App: what changes for the user`, then why, in plain words.
-- Commit and push only when asked.
