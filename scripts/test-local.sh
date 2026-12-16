@@ -23,24 +23,30 @@ start notes 3902
 sleep 1
 export BROWSER="${1:-chromium}" ACCOUNTS_DB="$dir/accounts.db"
 py="/root/e2e-venv/bin/python -I"
-status=0
-for test in "todo/e2e/test_frontend.py http://localhost:3900" \
-            "common/e2e/test_accounts.py http://localhost:3900" \
-            "calendar/e2e/test_calendar.py http://localhost:3901" \
-            "calendar/e2e/test_recurring.py http://localhost:3901" \
-            "notes/e2e/test_notes.py http://localhost:3902"; do
-    echo "== $test"
-    $py $test || status=1
-done
-echo "== calendar/e2e/test_reminders.py (own server, fake push service)"
-$py calendar/e2e/test_reminders.py target/debug/calendar || status=1
-echo "== todo/e2e/test_reminders.py (own server, fake push service)"
-$py todo/e2e/test_reminders.py target/debug/todo || status=1
-echo "== todo/e2e/test_migration.py (own server, old-format database)"
-$py todo/e2e/test_migration.py target/debug/todo || status=1
+failed=""
+run() { # test, arguments: its output is kept to show it again at the end if it fails
+    echo "== $*"
+    { $py "$@" 2>&1 || touch "$dir/failed"; } | tee "$dir/output"
+    if [ -e "$dir/failed" ]; then
+        rm "$dir/failed"
+        failed="$failed $1"
+        { echo "== FAILED: $*"; tail -n 25 "$dir/output"; } >>"$dir/failures"
+    fi
+}
+run todo/e2e/test_frontend.py http://localhost:3900
+run common/e2e/test_accounts.py http://localhost:3900
+run calendar/e2e/test_calendar.py http://localhost:3901
+run calendar/e2e/test_recurring.py http://localhost:3901
+run notes/e2e/test_notes.py http://localhost:3902
+# These start their own server, with a fake push service or a database in the old format.
+run calendar/e2e/test_reminders.py target/debug/calendar
+run todo/e2e/test_reminders.py target/debug/todo
+run todo/e2e/test_migration.py target/debug/todo
 if [ "$BROWSER" = chromium ]; then # Firefox can't fake push subscriptions headless
-    echo "== calendar/e2e/test_sw_push.py http://localhost:3901"
-    $py calendar/e2e/test_sw_push.py http://localhost:3901 || status=1
+    run calendar/e2e/test_sw_push.py http://localhost:3901
 fi
-[ $status = 0 ] || { echo "== logs"; tail -n 20 "$dir"/*.log; }
-exit $status
+[ -n "$failed" ] || exit 0
+echo "== logs"
+tail -n 20 "$dir"/*.log
+cat "$dir/failures" # last: GitHub only shows the end (ci-run.sh)
+exit 1
