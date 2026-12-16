@@ -98,11 +98,14 @@ class Api(
         @SerialName("recovery_auth") val recoveryAuth: String? = null,
         @SerialName("recovery_wrapped_key") val recoveryWrappedKey: String? = null,
         @SerialName("old_keys") val oldKeys: String? = null,
+        /** This phone takes a new session: a copy of its token, stolen before, stops working. Older servers ignore it. */
+        @SerialName("new_session") val newSession: Boolean = true,
     )
 
     /**
-     * After [changePassword]: this phone's new token for the account; with a
-     * new data key, the session that uses it and the new recovery key.
+     * After [changePassword]: this phone's new token for the account; the
+     * session to go on with, if it changed (a new session token, a new data
+     * key); with a new data key, the new recovery key.
      */
     class PasswordChanged(val device: String?, val session: Session? = null, val recoveryKey: String? = null)
 
@@ -164,8 +167,8 @@ class Api(
      * key; the previous keys go along, locked by the new one, until everything
      * is encrypted again ([Account.finishKeyChange]). A server that can't take
      * a new data key gets the same one, locked by the new password: the
-     * recovery key then stays. The session goes on; the other devices are
-     * logged out.
+     * recovery key then stays. This phone stays logged in, with a new session
+     * token if the server gives one; the other devices are logged out.
      */
     fun changePassword(session: Session, current: String, newPassword: String): PasswordChanged {
         val keys = json.decodeFromString<LoginKeys>(post("/prelogin", json.encodeToString(Prelogin(session.username)), null).first)
@@ -174,7 +177,12 @@ class Api(
         val derived = E2ee.passwordKeys(newPassword, salt, E2ee.KDF)
         if (!keys.keyChange) {
             val request = ChangePassword(old.authKey, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, session.dataKey))
-            return PasswordChanged(json.decodeFromString<Me>(post("/password", json.encodeToString(request), session.token).first).device)
+            val (body, token) = post("/password", json.encodeToString(request), session.token)
+            val device = json.decodeFromString<Me>(body).device
+            val now = token?.let {
+                Session(session.userId, session.username, it, session.dataKey, session.oldKeys, session.lockedOldKeys, session.admin, device)
+            }
+            return PasswordChanged(device, now)
         }
         val dataKey = E2ee.newDataKey()
         val recovery = E2ee.newRecoveryKey()
@@ -185,13 +193,13 @@ class Api(
             old.authKey, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, dataKey),
             recoveryKeys.authKey, E2ee.wrapDataKey(recoveryKeys.unlockKey, dataKey), locked,
         )
-        val body = try {
-            post("/password", json.encodeToString(request), session.token).first
+        val (body, token) = try {
+            post("/password", json.encodeToString(request), session.token)
         } catch (_: OfflineError) {
             throw PasswordChangeUnsure() // logging in again answers
         }
         val me = json.decodeFromString<Me>(body)
-        val now = Session(session.userId, session.username, session.token, dataKey, oldKeys, locked, admin = session.admin, device = me.device)
+        val now = Session(session.userId, session.username, token ?: session.token, dataKey, oldKeys, locked, admin = session.admin, device = me.device)
         return PasswordChanged(me.device, now, recovery.text)
     }
 

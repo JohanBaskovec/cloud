@@ -302,7 +302,7 @@ with tempfile.TemporaryDirectory() as tmp:
         status, headers, body = request(PORTS["todo"], "/api/password", change, cookie=here)
         assert status == 200 and json.loads(body)["wrapped_key"] == newer_key, (status, body)
         assert re.fullmatch(r"[0-9a-f]{64}", json.loads(body)["device"]), body  # this device's new token
-        assert "Set-Cookie" not in headers  # the same session goes on
+        assert "Set-Cookie" not in headers  # the same session goes on (an app that doesn't ask for a new one)
         status, _, body = request(PORTS["todo"], "/api/me", cookie=here)
         assert status == 200 and json.loads(body)["wrapped_key"] == newer_key, body
         assert request(PORTS["todo"], "/api/me", cookie=elsewhere)[0] == 401
@@ -372,6 +372,27 @@ with tempfile.TemporaryDirectory() as tmp:
         assert request(PORTS["todo"], "/api/recover/start", {"username": user, "recovery_auth": rotated_recovery_auth})[0] == 200
         step("a new password with a new data key: a new recovery key, the old one stops working; the previous keys"
              " stay for the devices until everything is encrypted again; a note encrypted again keeps its date")
+
+        # ---- A new password gives the device a new session, if it asks: a stolen copy of the old one stops working ----
+        final_auth = b64(32)
+        status, headers, body = request(PORTS["todo"], "/api/password",
+                                        change | {"auth_key": newer_auth, "new_auth_key": final_auth, "new_session": True}, cookie=here)
+        renewed = session_of(headers)
+        assert status == 200 and re.fullmatch(r"[0-9a-f]{64}", renewed) and renewed != here, (status, headers.get("Set-Cookie"))
+        assert request(PORTS["calendar"], "/api/me", cookie=renewed)[0] == 200
+        here_hash = hashlib.sha256(here.encode()).hexdigest()
+
+        def seconds_left():
+            return db("SELECT expires_at - unixepoch() FROM sessions WHERE token_hash = ?", here_hash)[0][0]
+        # The previous one: one more minute, for the requests already on their way; using it doesn't renew it.
+        assert request(PORTS["todo"], "/api/sync", {"cursor": 0}, here)[0] == 200 and 0 < seconds_left() <= 60, seconds_left()
+        db("UPDATE sessions SET created_at = created_at - 61, expires_at = expires_at - 61 WHERE token_hash = ?", here_hash)
+        assert request(PORTS["todo"], "/api/me", cookie=here)[0] == 401
+        assert request(PORTS["todo"], "/api/me", cookie=renewed)[0] == 200
+        status, _, body = request(PORTS["todo"], "/api/sync", {"cursor": 0}, renewed)
+        assert status == 200 and db("SELECT (expires_at - unixepoch()) / 86400.0 > 29.9 FROM sessions WHERE token_hash = ?",
+                                    hashlib.sha256(renewed.encode()).hexdigest()) == [(1,)], body
+        step("a new password gives the device that asks a new session; the previous one ends a minute later")
 
         # ---- The calendar: a device syncing while others write misses nothing ----
         def cal_sync(cursor, changes=()):

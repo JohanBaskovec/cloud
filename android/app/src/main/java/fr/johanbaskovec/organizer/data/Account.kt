@@ -105,7 +105,8 @@ class Account(
      * A new password, with the [current] one, and a new data key and recovery
      * key: whoever had the previous ones can't read what's written from now
      * on ([finishKeyChange] encrypts the rest again). This phone stays logged
-     * in; the other devices are logged out and log in again with the new
+     * in, with a new session token (a stolen copy of the previous one stops
+     * working); the other devices are logged out and log in again with the new
      * password. Returns the new recovery key, to show once; null with a server
      * that can't change the data key (the recovery key stays).
      */

@@ -65,6 +65,9 @@ const SESSION_RENEW_AFTER: i64 = 24 * 3600;
 /// session token doesn't last for ever.
 const SESSION_MAX_DAYS: i64 = 90;
 const SESSION_MAX_SECONDS: i64 = SESSION_MAX_DAYS * 24 * 3600;
+/// After a new password gave the device a new session (`ChangePassword::new_session`),
+/// the previous one still works this long, for the requests already on their way.
+const OLD_SESSION_SECONDS: i64 = 60;
 
 // Sizes (bytes) of the values the app sends, all base64url-encoded.
 const SALT_LEN: usize = 16;
@@ -824,6 +827,11 @@ struct ChangePassword {
     recovery_wrapped_key: Option<String>,
     #[serde(default)]
     old_keys: Option<String>,
+    /// The device takes a new session, from the answer's cookie: a copy of
+    /// its session token, stolen before, stops working (after
+    /// `OLD_SESSION_SECONDS`). Older apps don't ask and keep their session.
+    #[serde(default)]
+    new_session: bool,
 }
 
 /// Enough for a few hundred previous keys: a new password each time the
@@ -835,18 +843,19 @@ const MAX_OLD_KEYS_LEN: usize = 16_384;
 /// that). Usually a new data key, and so a new recovery key: whoever had the
 /// previous ones (or the password) can no longer read what is written from
 /// now on, nor log in with the old recovery key. Older apps keep the same
-/// data key and recovery key. This session stays; the other devices are
-/// logged out. They stay known devices: their owner logs in again with the
-/// new password even while someone else's wrong guesses keep new devices out
-/// (`MAX_ACCOUNT_FAILURES`); whoever has a lost phone's token still needs the
-/// new password. A wrong password counts as a failed login from this address.
+/// data key and recovery key. This device stays logged in (with a new session
+/// if it asks: `new_session`); the others are logged out. They stay known
+/// devices: their owner logs in again with the new password even while
+/// someone else's wrong guesses keep new devices out (`MAX_ACCOUNT_FAILURES`);
+/// whoever has a lost phone's token still needs the new password. A wrong
+/// password counts as a failed login from this address.
 async fn change_password(
     State(accounts): State<Accounts>,
     address: ClientAddress,
     jar: CookieJar,
     user: AuthUser,
     Json(req): Json<ChangePassword>,
-) -> Result<Json<Me>, AppError> {
+) -> Result<(CookieJar, Json<Me>), AppError> {
     check_kdf(&req.kdf)?;
     check_b64("auth_key", &req.auth_key, AUTH_KEY_LEN)?;
     check_b64("salt", &req.salt, SALT_LEN)?;
@@ -903,10 +912,23 @@ async fn change_password(
         .bind(hash_token(&token))
         .execute(&mut *tx)
         .await?;
+    let jar = if req.new_session {
+        // The previous one ends by itself: as if it had started almost SESSION_MAX_DAYS ago.
+        sqlx::query("UPDATE sessions SET created_at = unixepoch() + ?1 - ?2, expires_at = unixepoch() + ?1 WHERE token_hash = ?3")
+            .bind(OLD_SESSION_SECONDS)
+            .bind(SESSION_MAX_SECONDS)
+            .bind(hash_token(&token))
+            .execute(&mut *tx)
+            .await?;
+        let new_token = new_session(&mut *tx, user.id).await?;
+        jar.add(accounts.lasting_session_cookie(new_token))
+    } else {
+        jar
+    };
     tx.commit().await?;
     tracing::info!("user {} changed their password{}", user.id, if new_key { " and data key" } else { "" });
     let device = remember_device(&accounts, user.id, None).await?;
-    Ok(Json(Me {
+    Ok((jar, Json(Me {
         id: user.id,
         username: user.username,
         salt: req.salt,
@@ -915,7 +937,7 @@ async fn change_password(
         admin,
         device: Some(device),
         old_keys: old_keys(if new_key { req.old_keys.unwrap_or_default() } else { stored_old_keys }),
-    }))
+    })))
 }
 
 #[derive(Deserialize)]
@@ -949,6 +971,12 @@ async fn keys_done(
 // ---- Helpers ----
 
 async fn start_session(accounts: &Accounts, jar: CookieJar, user_id: i64) -> Result<CookieJar, AppError> {
+    let token = new_session(&accounts.0.db, user_id).await?;
+    Ok(jar.add(accounts.lasting_session_cookie(token)))
+}
+
+/// A new session for `user_id`: its token, for the cookie.
+async fn new_session<'e>(db: impl sqlx::Executor<'e, Database = sqlx::Sqlite>, user_id: i64) -> Result<String, AppError> {
     let mut bytes = [0u8; 32];
     rand::fill(&mut bytes);
     let token = hex::encode(bytes);
@@ -957,10 +985,9 @@ async fn start_session(accounts: &Accounts, jar: CookieJar, user_id: i64) -> Res
         .bind(hash_token(&token))
         .bind(user_id)
         .bind(SESSION_SECONDS)
-        .execute(&accounts.0.db)
+        .execute(db)
         .await?;
-
-    Ok(jar.add(accounts.lasting_session_cookie(token)))
+    Ok(token)
 }
 
 fn hash_token(token: &str) -> String {

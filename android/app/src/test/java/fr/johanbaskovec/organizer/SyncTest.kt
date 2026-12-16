@@ -347,14 +347,16 @@ class SyncTest {
         b.offline = true
         b.repo.addTodo("Written on D before the new password", DEFAULT_LIST)
         b.offline = false
-        val token = a.account.session.value!!.token
+        val oldToken = a.account.session.value!!.token
         val oldKey = a.account.session.value!!.dataKey
         val noteDates = a.allNotes.associate { it.id to it.updatedAt }
         val oldRecovery = recoveryFile.readText()
 
         val recovery = a.account.changePassword(current, other)!!
-        // This phone goes on, with the same session, a new data key and a new recovery key.
-        assertEquals(token, a.account.session.value!!.token)
+        // This phone goes on, with a new session token (a stolen copy of the previous one stops working, a
+        // minute later: the servers' own test waits for it), a new data key and a new recovery key.
+        val token = a.account.session.value!!.token
+        assertTrue(Regex("[0-9a-f]{64}").matches(token) && token != oldToken)
         assertFalse(a.account.session.value!!.dataKey.contentEquals(oldKey))
         assertTrue(Regex("([0-9A-Z]{4}-){6}[0-9A-Z]{2}").matches(recovery) && recovery != oldRecovery)
         // A phone logging in meanwhile reads everything, with the previous key the server keeps for it.

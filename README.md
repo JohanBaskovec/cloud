@@ -102,8 +102,11 @@ an event unseen.
   they keep their date), then `/keys/done` makes the server forget the
   previous keys: whoever had an old key or recovery key can no longer read the
   data. An app older than this, or a server that doesn't say `key_change` in
-  `/prelogin`, keeps the same data key and recovery key. That session stays,
-  the others end.
+  `/prelogin`, keeps the same data key and recovery key. The other sessions
+  end. The phone's own is replaced (`new_session`: a new token in the answer's
+  cookie), so that a copy of its token, stolen before, stops working too; the
+  previous one lasts one more minute, for the requests already on their way.
+  An app older than this keeps its session.
 - **On the phone:** see android/README.md.
 - **Server:** SQLite runs with `secure_delete`, so deleted data is
   overwritten, not left in the database file. The page outside `/api` gets a
