@@ -20,14 +20,15 @@ const MAX_TODO_DATA_LEN: usize = 8192;
 const MAX_LIST_DATA_LEN: usize = 2048;
 
 /// A todo as the server sees it: everything is end-to-end encrypted in `data`
-/// except the reminder time, which the server needs to send the notification.
+/// except the reminder time, which was for the websites' notifications (the
+/// app rings its own alarms) and is kept as the app sends it.
 #[derive(Serialize, Deserialize, sqlx::FromRow)]
 pub struct Todo {
     id: String,
     /// Encrypted by the device; empty for deleted todos.
     #[serde(default)]
     data: String,
-    /// When to send the reminder (unix seconds), if any.
+    /// The reminder time (unix seconds), if any.
     #[serde(default)]
     remind_at: Option<i64>,
     #[serde(default)]

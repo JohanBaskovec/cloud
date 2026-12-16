@@ -1,7 +1,8 @@
 # Dev sites
 
 Copies of everything, built from the `dev` branches, to try changes before they
-go live. Behind a password (asked once per browser) and not in search engines.
+go live. Behind a password (asked once per browser) and not in search engines,
+except the API addresses "Organizer dev" uses.
 
 | Address | Repository | Port |
 |---------|------------|------|
@@ -30,7 +31,7 @@ on the server, see [../live/README.md](../live/README.md).
 ## "Organizer dev", the Android app
 
 The same build also makes an Android app with its own name, icon colour and
-data (`fr.johanbaskovec.organizer.dev`), which uses the dev sites and can be
+data (`fr.johanbaskovec.organizer.dev`), which uses the dev servers and can be
 installed next to the real one. Download and install each version from
 https://dev.johanbaskovec.fr/android/, over the previous one.
 
@@ -40,15 +41,15 @@ and `password`, readable by root and `dev-signer`. The real app's key isn't
 involved. If the dev key is lost, make a new one and reinstall the dev app.
 
 The app can't enter the dev sites' password, so nginx lets the few addresses it
-uses through without it (`../nginx/snippets/dev-api.conf`). They still need the
-account's login, and creating an account needs the password: do it on todo-dev.
+uses through without it (`../nginx/snippets/dev-api.conf`). Accounts are made in
+the app, as with the real one.
 
 ## Separate from the live apps
 
 The dev apps run as `webapps-dev`, with their own databases and accounts in
 `/var/lib/dev/` (not backed up), their own session cookie (`session_dev`) and
 limits on memory and CPU. nginx only passes them that cookie, never the live
-session. Contact form messages are stored but not e-mailed.
+session. Contact form messages (dev.johanbaskovec.fr) are stored but not e-mailed.
 
 ## On the server
 

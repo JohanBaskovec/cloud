@@ -1,0 +1,170 @@
+"""The servers without the app: what's served outside the API (the page that
+links to the Android app, security headers, no website any more), and the
+accounts' rules (login limit, sessions, recovery). The app does the encryption,
+so the keys here are just random bytes of the right size: the server can't
+tell. The app's own tests (android/e2e/test_android.py) cover the rest.
+
+Usage: python -I common/e2e/test_api.py   (from the repository's root, after `cargo build`)
+"""
+
+import base64
+import hashlib
+import json
+import os
+import pathlib
+import secrets
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+PORTS = {"todo": 3981, "calendar": 3982, "notes": 3983}  # todo first: it creates the accounts database
+KDF = "argon2id-65536-3-1"
+DAY = 24 * 3600
+
+
+def step(name):
+    print(f"  ✓ {name}", flush=True)
+
+
+def b64(n):
+    return base64.urlsafe_b64encode(secrets.token_bytes(n)).rstrip(b"=").decode()
+
+
+def request(port, path, body=None, cookie=None, method=None):
+    """(status, headers, body as text)."""
+    headers = {"Content-Type": "application/json"} | ({"Cookie": f"session={cookie}"} if cookie else {})
+    req = urllib.request.Request(f"http://localhost:{port}{path}", method=method or ("POST" if body is not None else "GET"),
+                                 data=json.dumps(body).encode() if body is not None else None, headers=headers)
+    try:
+        with urllib.request.urlopen(req) as res:
+            return res.status, res.headers, res.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read().decode()
+
+
+def session_of(headers):
+    cookie = next((c for c in headers.get_all("Set-Cookie") or [] if c.startswith("session=")), "")
+    return cookie.split(";")[0].removeprefix("session=")
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    accounts_db = f"{tmp}/accounts.db"
+
+    def db(sql, *args):
+        with sqlite3.connect(accounts_db) as conn:
+            return conn.execute(sql, args).fetchall()
+
+    servers = []
+    try:
+        for app, port in PORTS.items():
+            servers.append(subprocess.Popen([ROOT / f"target/debug/{app}"], env=os.environ | {
+                "DATABASE_URL": f"sqlite://{tmp}/{app}.db", "ACCOUNTS_DATABASE_URL": f"sqlite://{accounts_db}",
+                "BIND": f"127.0.0.1:{port}", "RUST_LOG": "warn"}))
+            for _ in range(100):
+                try:
+                    urllib.request.urlopen(f"http://localhost:{port}")
+                    break
+                except OSError:
+                    time.sleep(0.1)
+
+        # ---- Outside the API: the page that links to the app ----
+        for app, port in PORTS.items():
+            status, headers, page = request(port, "/")
+            assert status == 200 and "releases/latest/download/organizer.apk" in page, (app, status, page[:200])
+            csp = headers["Content-Security-Policy"] or ""
+            assert "frame-ancestors 'none'" in csp and "'unsafe-inline'" not in csp and "wasm" not in csp, csp
+            assert headers["X-Content-Type-Options"] == "nosniff"
+            for path in ("/landing.css", "/landing.js", "/sw.js"):
+                assert request(port, path)[0] == 200, (app, path)
+            status, _, sw = request(port, "/sw.js")
+            assert "unregister" in sw and "caches.delete" in sw, sw
+            for gone in ("/app.js", "/e2ee.js", "/auth.js", "/argon2.wasm", "/index.html", "/manifest.webmanifest",
+                         "/api/push/key", "/api/push/subscribe"):
+                assert request(port, gone)[0] in (404, 405), (app, gone)
+        step("each app serves the page linking to the Android app, with its security headers; the websites are gone")
+
+        # ---- An account, as the app makes it ----
+        user = f"e2e-api-{secrets.token_hex(3)}"
+        auth, recovery_auth = b64(32), b64(32)
+        account = {"username": user, "salt": b64(16), "kdf": KDF, "auth_key": auth, "wrapped_key": b64(60),
+                   "recovery_auth": recovery_auth, "recovery_wrapped_key": b64(60)}
+        assert request(PORTS["todo"], "/api/register", account | {"kdf": ""})[0] == 400  # an old version
+        assert request(PORTS["todo"], "/api/register", account | {"username": "é"})[0] == 400
+        status, headers, body = request(PORTS["todo"], "/api/register", account)
+        assert status == 200 and json.loads(body)["kdf"] == KDF, (status, body)
+        cookie = session_of(headers)
+        assert request(PORTS["todo"], "/api/register", account)[0] == 409
+        for port in PORTS.values():  # one session for the three
+            assert request(port, "/api/me", cookie=cookie)[0] == 200
+        assert json.loads(request(PORTS["todo"], "/api/prelogin", {"username": user})[2])["salt"] == account["salt"]
+        fake = json.loads(request(PORTS["todo"], "/api/prelogin", {"username": "nobody-here"})[2])
+        assert fake == json.loads(request(PORTS["notes"], "/api/prelogin", {"username": "nobody-here"})[2]), fake
+        step("an account: registered once, one session for the three apps; unknown names get a stable fake salt")
+
+        # ---- The data stays out of the server's reach, and older apps still sync ----
+        status, _, body = request(PORTS["calendar"], "/api/sync", {"cursor": 0, "changes": [], "schedules": [
+            {"id": "6f2a3c1e-0000-4000-8000-000000000000", "updated_at": 1, "reminders": []}]}, cookie)
+        assert status == 200, (status, body)
+        status, _, body = request(PORTS["todo"], "/api/sync", {"cursor": 0, "todos": [
+            {"id": "6f2a3c1e-0000-4000-8000-000000000001", "data": "not encrypted", "updated_at": 1}], "lists": []}, cookie)
+        assert status == 400 and "encrypted" in body, (status, body)
+        step("the calendar still takes the reminder schedules of app 0.3 (ignored); unencrypted data is refused")
+
+        # ---- Too many failed logins lock the account for a while ----
+        for i in range(10):
+            status, _, body = request(PORTS["todo"], "/api/login", {"username": user, "auth_key": b64(32)})
+            assert status == 401, (i, status, body)
+        status, _, body = request(PORTS["calendar"], "/api/login", {"username": user, "auth_key": auth})
+        assert status == 429 and "15 minutes" in body, (status, body)  # the app says so in its language
+        db("UPDATE users SET failed_logins_since = failed_logins_since - 15 * 60 WHERE username = ?", user)
+        status, headers, _ = request(PORTS["notes"], "/api/login", {"username": user, "auth_key": auth})
+        assert status == 200 and db("SELECT failed_logins FROM users WHERE username = ?", user) == [(0,)]
+        cookie = session_of(headers)
+        step("10 wrong logins lock the account (even the right key) for 15 minutes; then it works")
+
+        # ---- Sessions are renewed by using them ----
+        token_hash = hashlib.sha256(cookie.encode()).hexdigest()
+
+        def days_left():
+            return db("SELECT (expires_at - unixepoch()) / 86400.0 FROM sessions WHERE token_hash = ?", token_hash)[0][0]
+
+        def set_days_left(days):
+            db("UPDATE sessions SET expires_at = unixepoch() + ? WHERE token_hash = ?", days * DAY, token_hash)
+
+        set_days_left(20)
+        assert request(PORTS["todo"], "/api/sync", {"cursor": 0}, cookie)[0] == 200 and days_left() > 29.9, days_left()
+        set_days_left(29.5)  # renewed less than a day ago: nothing to write
+        request(PORTS["todo"], "/api/sync", {"cursor": 0}, cookie)
+        assert 29.4 < days_left() < 29.6, days_left()
+        status, headers, _ = request(PORTS["todo"], "/api/me", cookie=cookie)
+        set_cookie = headers.get("Set-Cookie") or ""
+        assert status == 200 and f"session={cookie}" in set_cookie, (status, set_cookie)
+        assert f"Max-Age={30 * DAY}" in set_cookie and "HttpOnly" in set_cookie, set_cookie
+        set_days_left(-1)
+        assert request(PORTS["todo"], "/api/me", cookie=cookie)[0] == 401 and days_left() < 0
+        step("using a session renews it for 30 days; an expired one stays expired")
+
+        # ---- A forgotten password: the recovery key ----
+        other = session_of(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": auth})[1])
+        assert request(PORTS["todo"], "/api/recover/start", {"username": user, "recovery_auth": b64(32)})[0] == 401
+        status, _, body = request(PORTS["todo"], "/api/recover/start", {"username": user, "recovery_auth": recovery_auth})
+        assert status == 200 and json.loads(body)["recovery_wrapped_key"] == account["recovery_wrapped_key"], body
+        new_auth = b64(32)
+        status, headers, _ = request(PORTS["todo"], "/api/recover/finish", {
+            "username": user, "recovery_auth": recovery_auth, "salt": b64(16), "kdf": KDF, "auth_key": new_auth,
+            "wrapped_key": b64(60)})
+        assert status == 200, status
+        assert request(PORTS["todo"], "/api/me", cookie=other)[0] == 401  # logged out everywhere else
+        assert request(PORTS["todo"], "/api/me", cookie=session_of(headers))[0] == 200
+        assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": auth})[0] == 401
+        assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth})[0] == 200
+        step("the recovery key sets a new password and logs the other devices out")
+    finally:
+        for server in servers:
+            server.terminate()
+print("\nAll server checks passed.")

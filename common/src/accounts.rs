@@ -2,17 +2,17 @@
 //! encryption keys.
 //!
 //! Every app opens the same accounts database, and the session cookie is set
-//! on the parent domain (`COOKIE_DOMAIN`), so logging in to one app logs you
-//! in to all of them.
+//! on the parent domain (`COOKIE_DOMAIN`), so one session works with all of
+//! them.
 //!
-//! The password never reaches the server. The browser derives two keys from
-//! it (see `static/e2ee.js`): a login key, sent here instead of the password,
+//! The password never reaches the server. The Android app derives two keys
+//! from it (see its `data/E2ee.kt`): a login key, sent here instead of the password,
 //! and an unlock key that never leaves the device. The user's data key is
 //! stored here only in locked ("wrapped") form, so the server can't decrypt
 //! anything. A recovery key, shown once at registration, can replace a
 //! forgotten password.
 //!
-//! The browser derives the keys with Argon2id (memory-hard, so password
+//! The keys are derived with Argon2id (memory-hard, so password
 //! guessing is expensive even on graphics cards).
 //! Logins are limited per account (`MAX_FAILED_LOGINS`) on top of nginx's
 //! per-IP limit, so guessing from many addresses doesn't help either.
@@ -48,12 +48,12 @@ const SESSION_SECONDS: i64 = SESSION_DAYS * 24 * 3600;
 /// write on every request).
 const SESSION_RENEW_AFTER: i64 = 24 * 3600;
 
-// Sizes (bytes) of the values the browser sends, all base64url-encoded.
+// Sizes (bytes) of the values the app sends, all base64url-encoded.
 const SALT_LEN: usize = 16;
 const AUTH_KEY_LEN: usize = 32;
 const WRAPPED_KEY_LEN: usize = 12 + 32 + 16; // IV + AES-256 key + GCM tag
 
-/// Key derivation, as named in e2ee.js: Argon2id with 64 MiB, 3 passes, 1 lane.
+/// Key derivation, as named in E2ee.kt: Argon2id with 64 MiB, 3 passes, 1 lane.
 pub const KDF: &str = "argon2id-65536-3-1";
 
 /// After this many failed logins within `FAILED_LOGIN_WINDOW` seconds, the
@@ -134,7 +134,7 @@ impl Accounts {
         cookie
     }
 
-    /// The cookie of a running session: kept by the browser as long as the
+    /// The cookie of a running session: kept by the app as long as the
     /// session lasts if it isn't used.
     fn lasting_session_cookie(&self, token: String) -> Cookie<'static> {
         let mut cookie = self.session_cookie(token);
@@ -222,7 +222,7 @@ struct Prelogin {
     username: String,
 }
 
-/// Step 1 of logging in: the salt and method the browser needs to derive its
+/// Step 1 of logging in: the salt and method the app needs to derive its
 /// keys. Unknown usernames get a fake but stable salt, so nothing is revealed.
 async fn prelogin(
     State(accounts): State<Accounts>,
@@ -381,13 +381,13 @@ async fn logout(State(accounts): State<Accounts>, jar: CookieJar) -> Result<Cook
             .execute(&accounts.0.db)
             .await?;
     }
-    // Must match the cookie's path and domain, or the browser keeps it.
+    // Must match the cookie's path and domain, or the client keeps it.
     Ok(jar.remove(accounts.session_cookie(String::new())))
 }
 
 /// Also used by a device that is logged in (shared cookie) but doesn't have
 /// the data key yet: it unlocks it with the password, locally. Every app calls
-/// this when it opens, so this is also where the browser's cookie is renewed
+/// this when it opens, so this is also where the cookie is renewed
 /// (`AuthUser` renews the session itself).
 async fn me(
     State(accounts): State<Accounts>,
@@ -520,7 +520,7 @@ fn check_kdf(kdf: &str) -> Result<(), AppError> {
     if kdf == KDF {
         Ok(())
     } else {
-        Err(AppError::BadRequest("This page is out of date. Please reload it and try again.".into()))
+        Err(AppError::BadRequest("This app is out of date. Please install the latest version.".into()))
     }
 }
 

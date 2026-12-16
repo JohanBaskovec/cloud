@@ -86,8 +86,10 @@ jobs:
             echo "APK sha256: \`$(sha256sum "$apk" | cut -d' ' -f1)\`"
             echo "Key: \`$(sed -n 's/.*certificate SHA-256 digest: //p' certs.txt | head -n 1)\`"
           } >notes.md
+          # Also as organizer.apk: the link on organizer.johanbaskovec.fr is releases/latest/download/organizer.apk.
+          cp "$apk" organizer.apk
           if gh release view "android-$NAME" >/dev/null 2>&1; then # a job run again
-            gh release upload "android-$NAME" "$apk" --clobber
+            gh release upload "android-$NAME" "$apk" organizer.apk --clobber
           else
-            gh release create "android-$NAME" "$apk" --target "$GITHUB_SHA" --title "Organizer $NAME" --notes-file notes.md
+            gh release create "android-$NAME" "$apk" organizer.apk --target "$GITHUB_SHA" --title "Organizer $NAME" --notes-file notes.md --latest
           fi

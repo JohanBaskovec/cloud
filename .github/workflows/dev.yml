@@ -15,18 +15,16 @@ concurrency: # only the newest commit matters
   cancel-in-progress: true
 
 jobs:
-  web-tests:
+  server-tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # As root: the tests use the same paths as the server.
-      - run: sudo -H bash scripts/cloud-setup.sh
-      - run: sudo -H scripts/ci-run.sh scripts/test-local.sh
-      # Firefox refuses to run as root with the runtime folder of another user.
-      - run: sudo -H env -u XDG_RUNTIME_DIR scripts/ci-run.sh scripts/test-local.sh firefox
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --locked -p todo -p calendar -p notes && cargo test --locked
+      - run: scripts/ci-run.sh python3 -I common/e2e/test_api.py
 
   android-tests:
     runs-on: ubuntu-24.04
@@ -45,7 +43,7 @@ jobs:
       - run: sudo install -D android/ci-mirror.init.gradle.kts /root/.gradle/init.d/ci-mirror.init.gradle.kts
       - run: >
           sudo env -i $CLEAN
-          scripts/ci-run.sh /root/e2e-venv/bin/python -I android/e2e/test_android.py
+          scripts/ci-run.sh python3 -I android/e2e/test_android.py
 
   # "Organizer dev": made, then opened and used on an emulator. Not signed: the
   # server does that, the key is only there.
@@ -75,7 +73,7 @@ jobs:
       - run: sudo env -i $CLEAN scripts/ci-run.sh scripts/emulator.sh
       - run: >
           sudo env -i $CLEAN
-          scripts/ci-run.sh /root/e2e-venv/bin/python -I android/e2e/test_emulator.py organizer-dev.apk local.apk
+          scripts/ci-run.sh python3 -I android/e2e/test_emulator.py organizer-dev.apk local.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
@@ -108,7 +106,7 @@ jobs:
           retention-days: 1
 
   publish:
-    needs: [web-tests, android-tests, android-app, build]
+    needs: [server-tests, android-tests, android-app, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

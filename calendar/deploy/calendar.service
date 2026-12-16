@@ -11,7 +11,6 @@ Environment=COOKIE_DOMAIN=johanbaskovec.fr
 Environment=BIND=127.0.0.1:3001
 Environment=RUST_LOG=calendar=info,common=info,tower_http=info
 Environment=NO_COLOR=1
-Environment=VAPID_SUBJECT=https://calendar.johanbaskovec.fr
 StateDirectory=calendar accounts
 Restart=on-failure
 RestartSec=2

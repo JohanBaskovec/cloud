@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Checks, from outside the server, that the live sites serve exactly the
 pages and scripts of a commit of the main branch: someone who took over the
-server could otherwise change them to read the data as it's decrypted.
+server could otherwise change them, e.g. the link to the Android app.
 
     scripts/check-live.py [--ref main] todo=https://todo.example calendar=... notes=...
 
-Run every hour by .github/workflows/live-check.yml. For each app it looks for a
-commit of the branch (the newest first) whose files are all what the site
-serves: those of <app>/static/ and common/static/, at their path, and
-index.html at "/". A file the site doesn't serve (404) is skipped: it can't run
-in the page. sw.js is compared without the version number the app puts in it,
-the pages without the statistics script Cloudflare adds.
+Run every hour by .github/workflows/live-check.yml. For each site it looks for
+a commit of the branch (the newest first) whose files are all what the site
+serves: those of common/static/ and <app>/static/ (the websites, until they
+were removed), at their path, and index.html at "/". A file the site doesn't
+serve (404) is skipped: it can't run in the page. The websites' sw.js is
+compared without the version number the app put in it, the pages without the
+statistics script Cloudflare adds.
 Exits with 1 if a site serves something that isn't in any commit.
 
 It only sees what the site shows to a stranger: a server that serves its own

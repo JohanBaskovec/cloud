@@ -4,10 +4,9 @@
 //! offline. `POST /api/sync` uploads those changes and returns everything that
 //! changed on the server since the device's last sync (its "cursor").
 //!
-//! Repeating events: the rule is in the encrypted data, so devices expand it
-//! and also upload the reminder times of the coming occurrences ("schedules",
-//! see `save_schedule`). Changed occurrences are events linked to their series
-//! by `series_id`, so that deleting a series deletes them here too.
+//! Repeating events: the rule is in the encrypted data, so devices expand it.
+//! Changed occurrences are events linked to their series by `series_id`, so
+//! that deleting a series deletes them here too.
 
 use axum::{Json, extract::State};
 use common::{AppError, AuthUser, check_encrypted};
@@ -20,8 +19,6 @@ const MAX_CHANGES: usize = 1000;
 /// Encrypted {title, notes, reminder, repeat, exdates}: room for 500 + 10000
 /// characters, even in emoji, plus a repeat rule and its skipped dates.
 const MAX_DATA_LEN: usize = 80_000;
-/// Reminders per series per upload: devices send about the next 60 days.
-const MAX_SCHEDULE_LEN: usize = 200;
 
 /// An event as the server sees it: the title, notes and reminder setting are
 /// end-to-end encrypted in `data`; the times are readable.
@@ -36,8 +33,8 @@ pub struct Event {
     start: String,
     #[sqlx(rename = "end_at")]
     end: String,
-    /// When to send the reminder (unix seconds), if any. Not used for series:
-    /// their reminders come in schedules.
+    /// The reminder time (unix seconds), if any. It was for the websites'
+    /// notifications; the app rings its own alarms. Kept as the app sends it.
     remind_at: Option<i64>,
     /// For a changed occurrence of a repeating event: the series' id.
     #[serde(default)]
@@ -52,27 +49,8 @@ pub struct SyncRequest {
     cursor: i64,
     #[serde(default)]
     changes: Vec<Event>,
-    /// Upcoming reminders of repeating events, computed by the device.
-    #[serde(default)]
-    schedules: Vec<Schedule>,
-}
-
-/// The reminders of a series' next occurrences, as computed by a device from
-/// version `updated_at` of the series. Replaces the previous schedule.
-#[derive(Deserialize)]
-pub struct Schedule {
-    id: String,
-    updated_at: i64,
-    reminders: Vec<OccurrenceReminder>,
-}
-
-#[derive(Deserialize)]
-pub struct OccurrenceReminder {
-    remind_at: i64,
-    /// The occurrence's times (same format as the series' start/end), shown
-    /// in the notification.
-    start: String,
-    end: String,
+    // Versions of the app before 0.4 also send "schedules": the reminder times
+    // of repeating events, for the websites' notifications. Ignored.
 }
 
 #[derive(Serialize)]
@@ -93,23 +71,16 @@ pub async fn sync(
     user: AuthUser,
     Json(req): Json<SyncRequest>,
 ) -> Result<Json<SyncResponse>, AppError> {
-    if req.changes.len() > MAX_CHANGES || req.schedules.len() > MAX_CHANGES {
-        return Err(AppError::BadRequest(format!("at most {MAX_CHANGES} changes and schedules per sync")));
+    if req.changes.len() > MAX_CHANGES {
+        return Err(AppError::BadRequest(format!("at most {MAX_CHANGES} changes per sync")));
     }
     for change in &req.changes {
         validate(change)?;
-    }
-    for schedule in &req.schedules {
-        validate_schedule(schedule)?;
     }
 
     let mut tx = state.db.begin().await?;
     for e in &req.changes {
         save_change(&mut tx, user.id, e).await?;
-    }
-    // After the changes: a schedule is usually for the version just sent.
-    for schedule in &req.schedules {
-        save_schedule(&mut tx, user.id, schedule).await?;
     }
     tx.commit().await?;
 
@@ -188,15 +159,6 @@ async fn save_change(tx: &mut Tx, user_id: i64, e: &Event) -> Result<(), AppErro
         return Ok(()); // an older edit than the stored one: changes nothing
     }
 
-    // The series' upcoming reminders were computed from the previous version.
-    // Drop them; the device sends new ones with this change (sent ones are
-    // kept, so they aren't sent twice).
-    sqlx::query("DELETE FROM occurrence_reminders WHERE event_id = ? AND (sent = 0 OR ?)")
-        .bind(&e.id)
-        .bind(e.deleted)
-        .execute(&mut **tx)
-        .await?;
-
     if e.deleted {
         // A deleted series takes its changed occurrences with it.
         sqlx::query(
@@ -228,43 +190,6 @@ async fn save_change(tx: &mut Tx, user_id: i64, e: &Event) -> Result<(), AppErro
     Ok(())
 }
 
-/// Replace a series' upcoming reminders, if they were computed from its
-/// current version (else they may be for the wrong times: ignored; the device
-/// gets the current version in the answer and computes them again).
-async fn save_schedule(tx: &mut Tx, user_id: i64, s: &Schedule) -> Result<(), AppError> {
-    let current: Option<(i64,)> =
-        sqlx::query_as("SELECT 1 FROM events WHERE id = ? AND user_id = ? AND updated_at = ? AND deleted = 0")
-            .bind(&s.id)
-            .bind(user_id)
-            .bind(s.updated_at)
-            .fetch_optional(&mut **tx)
-            .await?;
-    if current.is_none() {
-        return Ok(());
-    }
-    sqlx::query("DELETE FROM occurrence_reminders WHERE event_id = ? AND sent = 0")
-        .bind(&s.id)
-        .execute(&mut **tx)
-        .await?;
-    for r in &s.reminders {
-        // Already sent (same id and time): stays sent. That's what makes each
-        // reminder go out once, while a moved occurrence gets a new one.
-        sqlx::query(
-            "INSERT INTO occurrence_reminders (event_id, user_id, remind_at, start_at, end_at)
-             VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT(event_id, remind_at) DO NOTHING",
-        )
-        .bind(&s.id)
-        .bind(user_id)
-        .bind(r.remind_at)
-        .bind(&r.start)
-        .bind(&r.end)
-        .execute(&mut **tx)
-        .await?;
-    }
-    Ok(())
-}
-
 fn validate(e: &Event) -> Result<(), AppError> {
     let bad = |msg: &str| Err(AppError::BadRequest(format!("event {}: {msg}", e.id)));
 
@@ -281,24 +206,6 @@ fn validate(e: &Event) -> Result<(), AppError> {
         return bad("series_id must be another event's UUID");
     }
     check_times(e.all_day, &e.start, &e.end).or_else(|msg| bad(msg))
-}
-
-fn validate_schedule(s: &Schedule) -> Result<(), AppError> {
-    let bad = |msg: &str| Err(AppError::BadRequest(format!("schedule {}: {msg}", s.id)));
-    if uuid::Uuid::parse_str(&s.id).is_err() {
-        return bad("id must be a UUID");
-    }
-    if s.reminders.len() > MAX_SCHEDULE_LEN {
-        return bad(&format!("at most {MAX_SCHEDULE_LEN} reminders"));
-    }
-    // Either format: not matched against the series' all-day flag, since a
-    // mismatch would only show a wrong time in the user's own notification.
-    for r in &s.reminders {
-        if let Err(msg) = check_times(true, &r.start, &r.end).or_else(|_| check_times(false, &r.start, &r.end)) {
-            return bad(msg);
-        }
-    }
-    Ok(())
 }
 
 /// Start and end in the right format (dates for all-day events, else UTC

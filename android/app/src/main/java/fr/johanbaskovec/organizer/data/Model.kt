@@ -10,7 +10,7 @@ const val DEFAULT_LIST = "00000000-0000-0000-0000-000000000000"
 const val MAX_TITLE = 500
 const val MAX_LIST_NAME = 100
 
-// encodeDefaults + explicit nulls: the websites expect every field to be there.
+// encodeDefaults + explicit nulls: every field is there, as the websites wrote them (older versions of this app expect that).
 val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
 /** A todo, decrypted, as kept on this device. Same fields as the website's (todo/static/store.js). */
@@ -28,7 +28,7 @@ data class Todo(
     @SerialName("due_time") val dueTime: String? = null,
     /** Minutes before the due time; null: no reminder. */
     val reminder: Int? = null,
-    /** When the server notifies the browsers (unix seconds). This app works out its own time (see [reminderAt]). */
+    /** The reminder time for the server (unix seconds), which notified the websites. This app works out its own (see [reminderAt]). */
     @SerialName("remind_at") val remindAt: Long? = null,
     @SerialName("updated_at") val updatedAt: Long = 0,
     val deleted: Boolean = false,

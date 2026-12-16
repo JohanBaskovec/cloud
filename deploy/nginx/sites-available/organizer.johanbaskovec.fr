@@ -1,0 +1,18 @@
+# The page with the link to the Android app. Every app serves it; the todo one
+# answers here. The app itself talks to todo., calendar. and notes.
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name organizer.johanbaskovec.fr;
+    include snippets/tls-johanbaskovec.fr.conf;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        include snippets/proxy-app.conf;
+    }
+
+    location /api/ {
+        return 404;
+    }
+}

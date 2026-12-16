@@ -19,7 +19,7 @@ object PlainVault : Vault {
     override fun open(sealed: ByteArray) = sealed
 }
 
-/** Set by e2e/test_android.py: local servers (one accounts database) with an account made on the websites. */
+/** Set by e2e/test_android.py: local servers (one accounts database); SyncTest makes the account. */
 val serverUrl: String? = System.getenv("TODO_URL")
 val calendarUrl: String? = System.getenv("CALENDAR_URL")
 val notesUrl: String? = System.getenv("NOTES_URL")

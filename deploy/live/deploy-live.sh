@@ -179,7 +179,7 @@ if [ $trying = no ] && [ $same = yes ]; then
     exit 0
 fi
 
-# No network: it must not send the reminders or e-mails that are in the copy.
+# No network: it must not send the e-mails that are in the copy.
 say "Trial of ${commit:0:7} on a copy of the live data"
 trial=$(mktemp -d /var/tmp/deploy-live.XXXXXX)
 for db in "${alldbs[@]}"; do copy_db "$db" "$trial/${db##*/}"; done

@@ -6,7 +6,6 @@
 #     curl -fsSL https://raw.githubusercontent.com/JohanBaskovec/cloud/main/scripts/cloud-setup.sh -o /tmp/setup.sh && bash /tmp/setup.sh
 #   Network access: Limited, with "Allow package managers", and these allowed domains:
 #     dl.google.com
-#     cdn.playwright.dev
 #     raw.githubusercontent.com
 #
 # The result is cached, if this takes less than about five minutes. To run it
@@ -15,7 +14,6 @@
 # Same paths as on the server, so the tests run unchanged.
 set -euo pipefail
 
-VENV=/root/e2e-venv
 SDK=/opt/android-sdk
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -23,7 +21,7 @@ step() { echo "== $* ($SECONDS s)"; }
 
 step "Ubuntu packages"
 export DEBIAN_FRONTEND=noninteractive
-packages=(curl ca-certificates unzip sqlite3 python3-venv)
+packages=(curl ca-certificates unzip sqlite3 python3)
 command -v cc >/dev/null || packages+=(build-essential)
 # Robolectric (the Android tests) needs Java 21 for Android 16.
 java_ok() { [ "$(javac -version 2>&1 | sed -nE 's/^javac ([0-9]+).*/\1/p')" -ge 21 ] 2>/dev/null; }
@@ -45,21 +43,9 @@ else
     rustup toolchain install stable --profile minimal --no-self-update
     rustup default stable
 fi
-# scripts/test-local.sh reads this file.
+# The commands in CLAUDE.md read this file.
 mkdir -p "$HOME/.cargo"
 [ -e "$HOME/.cargo/env" ] || echo 'export PATH="$HOME/.cargo/bin:$PATH"' >"$HOME/.cargo/env"
-
-step "Python packages for the tests"
-[ -x "$VENV/bin/python" ] || python3 -m venv "$VENV"
-"$VENV/bin/pip" install -q playwright==1.66.0 cryptography
-step "Test browsers: system packages"
-"$VENV/bin/playwright" install-deps chromium firefox >/dev/null
-step "Test browsers: downloads"
-"$VENV/bin/playwright" install chromium firefox >/dev/null
-# The tests start Debian's /usr/bin/chromium; Ubuntu's package is only a stub.
-chromium=$("$VENV/bin/python" -c 'from playwright.sync_api import sync_playwright as s
-with s() as p: print(p.chromium.executable_path)')
-ln -sfn "$chromium" /usr/bin/chromium
 
 step "Android SDK"
 # Directly with curl: Google's sdkmanager is a 170 MB download by itself.

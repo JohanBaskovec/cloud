@@ -4,7 +4,7 @@ use std::{str::FromStr, time::Duration};
 
 use axum::{
     Router,
-    http::{HeaderValue, header},
+    http::{HeaderValue, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
 use sqlx::{
@@ -84,12 +84,10 @@ pub fn static_file(content_type: &'static str, body: &'static [u8]) -> Response 
         .into_response()
 }
 
-/// Content-Security-Policy for the apps: only this site's own scripts, styles,
-/// workers and connections, nothing inline, no framing. `'wasm-unsafe-eval'`
-/// only allows compiling WebAssembly (argon2.wasm), not running text as code.
-pub const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; \
-     img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; \
-     base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/// Content-Security-Policy: only this site's own scripts and styles, nothing
+/// inline, no framing.
+pub const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; \
+     connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// Middleware adding the security headers with [`CSP`] to every response:
 /// `.layer(axum::middleware::map_response(server::security_headers))`.
@@ -98,13 +96,15 @@ pub async fn security_headers(mut response: Response) -> Response {
     response
 }
 
-/// One of the files shared by all apps (`assets::SHARED`), by URL path.
-pub fn shared_file(path: &str) -> Option<Response> {
-    let name = path.trim_start_matches('/');
-    crate::assets::SHARED
+/// Outside `/api`: the page that links to the Android app (`landing::FILES`).
+/// Every other path, the websites' old ones included, is not found.
+pub async fn landing_page(uri: Uri) -> Response {
+    let name = uri.path().trim_start_matches('/');
+    crate::landing::FILES
         .iter()
         .find(|(n, _, _)| *n == name)
         .map(|(_, content_type, body)| static_file(content_type, body))
+        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
 /// Browser security headers, for every response. `csp` is usually [`CSP`].

@@ -164,30 +164,6 @@ fun remindAt(allDay: Boolean, start: ZonedDateTime, reminder: Int?): Long? {
 fun CalendarEvent.reminderAt(zone: ZoneId = ZoneId.systemDefault()): Instant? =
     remindAt(allDay, range(zone).start, reminder)?.let(Instant::ofEpochSecond)
 
-/** How far ahead devices compute a series' reminders for the server. */
-const val REMINDER_HORIZON_DAYS = 60L
-private const val MAX_REMINDERS = 150 // the server accepts 200
-
-/**
- * The reminders of the series' occurrences from an hour ago (the server still
- * sends reminders up to an hour late) to the horizon: what the server needs to
- * send them to the browsers.
- */
-fun upcomingReminders(series: CalendarEvent, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): List<OccurrenceReminder> {
-    val reminder = series.reminder ?: return emptyList()
-    val earliest = now.epochSecond - 3600
-    val latest = now.epochSecond + REMINDER_HORIZON_DAYS * 86_400
-    // Reminders come up to `reminder` minutes before the occurrence (all-day
-    // ones: from 9:00 that day): look at a wider range, then filter exactly.
-    val margin = Duration.ofMinutes(reminder + 24L * 60)
-    val from = Instant.ofEpochSecond(earliest).minus(Duration.ofDays(1))
-    val to = Instant.ofEpochSecond(latest).plus(margin)
-    return occurrences(series, from, to, zone)
-        .map { OccurrenceReminder(remindAt(it.allDay, it.range(zone).start, it.reminder)!!, it.start, it.end) }
-        .filter { it.remindAt in earliest..latest }
-        .take(MAX_REMINDERS)
-}
-
 // ---- Saving from the editor; "this event", "this and following", "all events" (series.js) ----
 
 /** What the editor form says. [start]/[end] stored as for an event (end exclusive for all-day ones). */

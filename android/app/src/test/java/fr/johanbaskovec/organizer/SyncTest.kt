@@ -275,7 +275,7 @@ class SyncTest {
         val token = z.repo.session.value!!.token
         val json = kotlinx.serialization.json.Json { encodeDefaults = true }
         val todos = json.encodeToString(Api(serverUrl!!).sync(SyncRequest(0, emptyList(), emptyList()), token))
-        val events = json.encodeToString(Api(calendarUrl!!).calendarSync(CalendarSyncRequest(0, emptyList(), emptyList()), token))
+        val events = json.encodeToString(Api(calendarUrl!!).calendarSync(CalendarSyncRequest(0, emptyList()), token))
         val notes = Api(notesUrl!!).notes(token, null).body
         assertTrue(todos.length > 1000 && events.length > 1000 && notes.length > 1000)
         // With a quote: three letters alone turn up by chance in encrypted data.

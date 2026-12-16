@@ -1,6 +1,7 @@
 # Every hour, from outside the server: do the live sites serve exactly the
-# pages and scripts of a commit of main? If someone took over the server and
-# changed them, this run fails and GitHub sends an e-mail. See
+# pages and scripts of a commit of main (the page with the link to the Android
+# app)? If someone took over the server and changed them, this run fails and
+# GitHub sends an e-mail. See
 # scripts/check-live.py for what it can't see.
 name: Live sites check
 
@@ -29,6 +30,7 @@ jobs:
           todo=https://todo.johanbaskovec.fr
           calendar=https://calendar.johanbaskovec.fr
           notes=https://notes.johanbaskovec.fr
+          organizer=https://organizer.johanbaskovec.fr
 
   # GitHub stops the hourly runs of a public repository after 60 days without
   # a commit. Enabling the workflow again should count as activity (GitHub

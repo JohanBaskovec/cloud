@@ -1,46 +1,30 @@
 //! Code shared by all the apps: user accounts and login sessions, the API
-//! error type, and server start-up helpers.
+//! error type, server start-up helpers, and the page every app shows at its
+//! address (the websites were replaced by the Android app).
 
 pub mod accounts;
 pub mod error;
-pub mod push;
 pub mod server;
 
 pub use accounts::{Accounts, AuthUser};
 pub use error::AppError;
 
-/// Browser code shared by all apps; each app serves these at `/e2ee.js` and `/auth.js`.
-pub mod assets {
-    /// End-to-end encryption (key derivation, encrypt/decrypt, key storage).
-    pub const E2EE_JS: &[u8] = include_bytes!("../static/e2ee.js");
-    /// Login, registration, unlock and recovery screens.
-    pub const AUTH_JS: &[u8] = include_bytes!("../static/auth.js");
-    /// Runs Argon2id (key derivation from the password) off the page's thread.
-    pub const ARGON2_WORKER_JS: &[u8] = include_bytes!("../static/argon2-worker.js");
-    /// Argon2id compiled to WebAssembly, built from `argon2-wasm/`.
-    pub const ARGON2_WASM: &[u8] = include_bytes!("../static/argon2.wasm");
-    /// Password strength estimator (zxcvbn 4.4.2 by Dropbox, MIT licence, see
-    /// zxcvbn.LICENSE.txt), loaded only when choosing a password.
-    pub const ZXCVBN_JS: &[u8] = include_bytes!("../static/zxcvbn.js");
-
-    /// Links between the apps, and their style.
-    pub const APPS_JS: &[u8] = include_bytes!("../static/apps.js");
-    pub const APPS_CSS: &[u8] = include_bytes!("../static/apps.css");
-
-    /// The shared files every app serves at the root: (path, content type, body).
-    pub const SHARED: &[(&str, &str, &[u8])] = &[
-        ("auth.js", JS, AUTH_JS),
-        ("e2ee.js", JS, E2EE_JS),
-        ("argon2-worker.js", JS, ARGON2_WORKER_JS),
-        ("argon2.wasm", "application/wasm", ARGON2_WASM),
-        ("zxcvbn.js", JS, ZXCVBN_JS),
-        ("apps.js", JS, APPS_JS),
-        ("apps.css", "text/css; charset=utf-8", APPS_CSS),
-    ];
+/// The page every app serves outside `/api`: a link to the Android app.
+pub mod landing {
+    const HTML: &str = "text/html; charset=utf-8";
     const JS: &str = "text/javascript; charset=utf-8";
+
+    /// (path, content type, body). `sw.js` replaces the websites' old service
+    /// workers in the browsers that still have one, and removes them.
+    pub const FILES: &[(&str, &str, &[u8])] = &[
+        ("", HTML, include_bytes!("../static/index.html")),
+        ("landing.css", "text/css; charset=utf-8", include_bytes!("../static/landing.css")),
+        ("landing.js", JS, include_bytes!("../static/landing.js")),
+        ("sw.js", JS, include_bytes!("../static/sw.js")),
+    ];
 }
 
-/// Checks that `value` looks like data encrypted by `e2ee.js`
+/// Checks that `value` looks like data encrypted by the app (`E2ee.kt`)
 /// ("v1." + base64url) and is at most `max_len` characters. The server can't
 /// read it; this only keeps garbage and oversized values out of the database.
 pub fn check_encrypted(field: &str, value: &str, max_len: usize) -> Result<(), AppError> {

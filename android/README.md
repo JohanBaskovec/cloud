@@ -1,9 +1,10 @@
 # Organizer: the Android app
 
-A native app (Kotlin, Jetpack Compose) for the same accounts and data as the
-websites: todos, calendar and notes, one tab each. It uses the same server APIs
-and the same end-to-end encryption, so the websites and the app can be used
-side by side.
+A native app (Kotlin, Jetpack Compose): todos, calendar and notes, one tab
+each, end-to-end encrypted, with its servers in this repository. It replaced
+the websites, which were removed; it reads what they wrote (same formats, same
+APIs). Download: https://organizer.johanbaskovec.fr, which links to the latest
+release on GitHub.
 
 - **Account:** one login for the three apps; logging out logs out of all
   three. Creating an account shows its recovery key once: with it, "Forgot
@@ -18,7 +19,7 @@ side by side.
   events, repeating events (daily, weekly on chosen days, monthly, yearly;
   until a date or a number of times), and changing or deleting "this event",
   "this and following" or "all events", with the same rules as the website
-  (`recurrence.js`, `series.js`).
+  had.
 - **Notes:** Markdown with a preview (checklists can be ticked there), pins,
   tags, search. Every keystroke is saved on the phone. A note changed on two
   devices is merged when possible (text on one, pin or tags on the other);
@@ -31,10 +32,7 @@ side by side.
 - **Reminders** (todos and events, each occurrence of a repeating one) are
   alarms set on the phone itself: they work offline, on time, and don't go
   through Google or Mozilla. A reminder added on another device less than half
-  an hour before it's due may come late, after the next background sync. Like
-  the websites, the app sends the server the reminder times of repeating
-  events, for the browsers.
-  Websites with notifications on will remind too: turn those off on the phone.
+  an hour before it's due may come late, after the next background sync.
 - **On the phone:** the session and the data key are encrypted with a key from
   the Android Keystore. The todos, events and notes themselves are stored
   decrypted, in the app's private storage (protected by Android's own storage encryption). The app is
@@ -44,7 +42,8 @@ side by side.
 
 | Where | What |
 |-------|------|
-| `data/E2ee.kt` | Same formats as `common/static/e2ee.js` |
+| `data/E2ee.kt` | Encryption, password keys, recovery key (the websites' formats) |
+| `data/Texts.kt`, `res/values*/strings.xml` | The texts, in English and French |
 | `data/Account.kt`, `Session.kt` | The login shared by the three apps, stored session |
 | `data/TodoRepository.kt`, `LocalDb.kt`, `Api.kt` | Todos: local copy, unsent changes, `POST /api/sync` |
 | `data/Calendar.kt`, `Recurrence.kt`, `CalendarRepository.kt` | Events, repeat rules and series edits, the calendar's `POST /api/sync` |
@@ -78,9 +77,11 @@ accepts as an update.
    workflow, on `main`. It builds the app, numbered by itself (`0.3`, `0.4`…),
    then waits.
 3. Approve it ("Review deployments"). It signs the app and publishes it in the
-   repository's Releases as `organizer-<version>.apk`, with its sha256 and the
-   key's fingerprint.
-4. On the phone: download it from Releases and install it over the previous one.
+   repository's Releases as `organizer-<version>.apk` (and `organizer.apk`, for
+   the link on organizer.johanbaskovec.fr), with its sha256 and the key's
+   fingerprint.
+4. On the phone: download it from Releases (or organizer.johanbaskovec.fr) and
+   install it over the previous one.
    Android itself refuses an update signed with another key.
 
 `.github/workflows/android-release.yml` signs in a separate job that runs none
@@ -131,7 +132,7 @@ If the key is lost, make a new one, then uninstall and reinstall the app.
 ## Tests
 
     cargo build
-    ANDROID_HOME=/opt/android-sdk /root/e2e-venv/bin/python -I android/e2e/test_android.py
+    ANDROID_HOME=/opt/android-sdk python3 -I android/e2e/test_android.py
 
 This starts local todo, calendar and notes servers (one accounts database),
 then runs the app's code (under Robolectric, no phone needed) against them

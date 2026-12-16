@@ -46,8 +46,8 @@ fun Todo.reminderAt(zone: ZoneId = ZoneId.systemDefault()): Instant? {
 }
 
 /**
- * `remind_at` for the server, which notifies the browsers: null when there's
- * nothing to send. A time already past is only kept if it didn't change (e.g.
+ * `remind_at` for the server, which notified the websites (it still stores
+ * it, unencrypted: see README.md): null when there's nothing to send. A time already past is only kept if it didn't change (e.g.
  * renaming a todo whose reminder was sent), so setting a reminder for a moment
  * that has passed doesn't notify at once.
  */

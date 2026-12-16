@@ -5,8 +5,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 // Calendar events, with the same fields and encrypted format as the website
-// (calendar/static/store.js). Times stay readable for the server, so it can
-// send reminders to the browsers; the rest is encrypted.
+// (calendar/static/store.js, now removed). Times stay readable for the server
+// (it sent the websites' reminders); the rest is encrypted.
 
 const val MAX_EVENT_TITLE = 500
 const val MAX_EVENT_NOTES = 10_000
@@ -51,7 +51,7 @@ data class CalendarEvent(
     val reminder: Int? = null,
     val repeat: Repeat? = null,
     val exdates: List<String> = emptyList(),
-    /** When the server notifies the browsers (unix seconds). Not for series: they send schedules. */
+    /** The reminder time for the server (unix seconds), which notified the websites. Not set for series. */
     @SerialName("remind_at") val remindAt: Long? = null,
     @SerialName("series_id") val seriesId: String? = null,
     val deleted: Boolean = false,
@@ -94,15 +94,8 @@ data class WireEvent(
     @SerialName("updated_at") val updatedAt: Long,
 )
 
-/** A series' upcoming reminders, for the server to send to the browsers. */
 @Serializable
-data class Schedule(val id: String, @SerialName("updated_at") val updatedAt: Long, val reminders: List<OccurrenceReminder>)
-
-@Serializable
-data class OccurrenceReminder(@SerialName("remind_at") val remindAt: Long, val start: String, val end: String)
-
-@Serializable
-data class CalendarSyncRequest(val cursor: Long, val changes: List<WireEvent>, val schedules: List<Schedule>)
+data class CalendarSyncRequest(val cursor: Long, val changes: List<WireEvent>)
 
 @Serializable
 data class CalendarSyncReply(val cursor: Long, val events: List<WireEvent>)

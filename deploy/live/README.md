@@ -32,12 +32,12 @@ passed GitHub's tests and were installed on the dev sites
    `personal_website_terminal` doesn't publish proofs yet, so `site` isn't
    checked.
 1. **Trial:** each new program starts on a copy of the live data, without a
-   network, so it can't send the reminders or e-mails in it. If one doesn't
+   network, so it can't send the e-mails in it. If one doesn't
    answer, it stops there: nothing was changed. The copy is deleted.
 2. **Backup:** it stops the apps and saves the databases and the old programs in
    `/var/backups/live/<repository>/<date>/` (root only, the last 5).
 3. **New programs**, and the apps start again. They are away for a few seconds;
-   the websites work offline in the meantime.
+   the Android app keeps working offline in the meantime and syncs after.
 4. **Check:** each app must answer, read its accounts and still run 5 seconds
    later. Otherwise the old programs come back. The data only goes back if the new
    programs changed its format, because the old ones can't read it any more; what
@@ -48,7 +48,8 @@ passed GitHub's tests and were installed on the dev sites
 ## Checked from outside
 
 `.github/workflows/live-check.yml` checks every hour that the live sites serve
-exactly the pages and scripts of a commit of `main` (`scripts/check-live.py`).
+exactly the pages and scripts of a commit of `main` (`scripts/check-live.py`):
+for the apps' servers, the page with the link to the Android app.
 If not, the run fails and GitHub sends an e-mail: someone may have changed them
 on the server. Also by hand: Actions > Live sites check > Run workflow.
 

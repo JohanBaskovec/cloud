@@ -19,12 +19,8 @@ data class Events(val loaded: Boolean = false, val events: List<CalendarEvent> =
 
 /**
  * The calendar: reads and edits go to this device's database; [sync] sends
- * the edits to the server and fetches what changed elsewhere, as the website
- * does (calendar/static/store.js). The most recent edit of an event wins.
- *
- * The server can't expand repeat rules (it can't read them), so each sync
- * also sends the reminder times of the series' coming occurrences
- * ("schedules"), for the browsers' notifications.
+ * the edits to the server and fetches what changed elsewhere. The most recent
+ * edit of an event wins.
  */
 class CalendarRepository(
     private val db: LocalDb,
@@ -154,15 +150,13 @@ class CalendarRepository(
         val key = session.dataKey
         lateinit var sent: List<LocalDb.Pending>
         lateinit var events: List<CalendarEvent>
-        lateinit var schedules: List<Schedule>
         var cursor = 0L
         dbLock.withLock {
             cursor = db.meta(CURSOR)?.toLong() ?: 0
             sent = db.pending().take(BATCH)
             events = sent.mapNotNull { db.event(it.id) }
-            schedules = dueSchedules().take(BATCH)
         }
-        val reply = api.calendarSync(CalendarSyncRequest(cursor, events.map { it.encrypted(key) }, schedules), session.token)
+        val reply = api.calendarSync(CalendarSyncRequest(cursor, events.map { it.encrypted(key) }), session.token)
         val incoming = reply.events.mapNotNull { it.decrypted(key) }
 
         val more = dbLock.withLock {
@@ -176,55 +170,18 @@ class CalendarRepository(
                 }
                 sent.forEach(db::sent)
                 db.setMeta(CURSOR, reply.cursor.toString())
-                schedulesSent(schedules)
             }
             refresh()
-            // More to send, or a series changed elsewhere: send its reminders right away.
-            db.pendingCount() > 0 || (incoming.any { it.isSeries } && dueSchedules().isNotEmpty())
+            db.pendingCount() > 0 // more to send
         }
         if (incoming.isNotEmpty()) onChange(false)
         return more
     }
 
-    // ---- Reminders of repeating events, for the server ----
-
-    @Serializable
-    private data class SentSchedule(@SerialName("updated_at") val updatedAt: Long, val tz: String, val at: Long)
-
-    private fun sentSchedules(): Map<String, SentSchedule> =
-        db.meta(SCHEDULES)?.let { runCatching { json.decodeFromString<Map<String, SentSchedule>>(it) }.getOrNull() } ?: emptyMap()
-
-    /**
-     * Series whose upcoming reminders the server needs (again): changed since
-     * they were last sent from here, the time zone changed, or they are getting old.
-     */
-    private fun dueSchedules(now: Instant = Instant.now()): List<Schedule> {
-        val last = sentSchedules()
-        val tz = ZoneId.systemDefault().id
-        return db.events().filter { ev ->
-            if (ev.deleted || !ev.isSeries) return@filter false
-            val prev = last[ev.id]
-            prev == null || prev.updatedAt != ev.updatedAt || prev.tz != tz ||
-                (ev.reminder != null && now.toEpochMilli() - prev.at > SCHEDULE_REFRESH_MS)
-        }.map { Schedule(it.id, it.updatedAt, upcomingReminders(it, now)) }
-    }
-
-    /** Remember what was sent. (A schedule for an outdated version was ignored: it's due again.) */
-    private fun schedulesSent(schedules: List<Schedule>) {
-        if (schedules.isEmpty()) return
-        val series = db.events().filter { !it.deleted && it.isSeries }.mapTo(HashSet()) { it.id }
-        val last = sentSchedules().filterKeys { it in series }.toMutableMap()
-        val tz = ZoneId.systemDefault().id
-        for (s in schedules) last[s.id] = SentSchedule(s.updatedAt, tz, System.currentTimeMillis())
-        db.setMeta(SCHEDULES, json.encodeToString(last))
-    }
-
     private companion object {
         const val USER = "user"
         const val CURSOR = "cursor"
-        const val SCHEDULES = "schedules"
         const val BATCH = 500 // the server takes at most 1000 changes at once
-        const val SCHEDULE_REFRESH_MS = 12 * 3600_000L
         const val MAX_ROUNDS = 20 // the rest goes with the next sync
     }
 }

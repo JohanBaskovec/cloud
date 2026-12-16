@@ -11,15 +11,9 @@ server {
         include snippets/dev.conf;
     }
 
-    # Browsers fetch these without the password or cookies; nothing secret.
-    location ~ ^/(manifest\.webmanifest|icon.*)$ {
-        proxy_pass http://127.0.0.1:3102;
-        include snippets/proxy-app.conf;
-        proxy_set_header Cookie "";
-    }
-
     # What "Organizer dev" uses: it can't enter the dev sites' password. The app's
-    # own login still protects it; creating an account needs the password.
+    # own login still protects the data. Anyone can create an account, as on the
+    # live servers.
     location ~ ^/api/(notes(/[^/]+)?)$ {
         include snippets/dev-api.conf;
         proxy_pass http://127.0.0.1:3102;

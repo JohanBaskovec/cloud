@@ -54,17 +54,10 @@ class CalendarRulesTest {
         assertEquals(listOf("2027-01-01", "2027-01-02"), between(night, "2027-01-02", "2027-01-03").map { it.occurrence })
     }
 
-    @Test fun `reminders - one event, all-day ones at 9, a series' schedule`() {
+    @Test fun `reminders - one event, all-day ones at 9`() {
         assertEquals(at("2027-07-01", 8, 45).toEpochSecond(), remindAt(false, at("2027-07-01", 9), 15))
         assertEquals(at("2027-07-01", 9).toEpochSecond() - 86_400, remindAt(true, at("2027-07-01", 0), 24 * 60))
         assertNull(remindAt(false, at("2027-07-01", 9), null))
-        val now = at("2027-07-01", 12).toInstant()
-        val series = timed("s", at("2027-06-01", 9), at("2027-06-01", 10), Repeat(Repeat.WEEKLY, 1, listOf(4)), reminder = 10)
-        val upcoming = upcomingReminders(series, now, paris)
-        assertEquals(8, upcoming.size) // the Thursdays from 8 July to 26 August
-        assertEquals(at("2027-07-08", 8, 50).toEpochSecond(), upcoming.first().remindAt) // not today's: before now
-        assertEquals(stored(at("2027-07-08", 9), false), upcoming.first().start)
-        assertTrue(upcoming.all { Instant.ofEpochSecond(it.remindAt) <= now.plusSeconds(60 * 86_400) })
     }
 
     @Test fun `this event - an event of its own, the series skips that day`() {

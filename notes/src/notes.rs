@@ -23,7 +23,7 @@ pub struct Note {
 
 #[derive(Deserialize)]
 pub struct NewNote {
-    /// UUID made by the browser.
+    /// UUID made by the device.
     id: String,
     data: String,
 }
@@ -186,8 +186,8 @@ fn conflict(note: Note) -> Response {
 
 // ---- Fingerprints ----
 
-/// FNV-1a, 64 bits: a tiny, well-known hash that the browser computes the
-/// same way (`fingerprint` in static/store.js). Only used to notice changes,
+/// FNV-1a, 64 bits: a tiny, well-known hash that the app computes the
+/// same way (`fingerprint` in NotesRepository.kt). Only used to notice changes,
 /// not for security.
 pub fn fnv1a<'a>(chunks: impl IntoIterator<Item = &'a [u8]>) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
