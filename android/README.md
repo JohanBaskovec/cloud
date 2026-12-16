@@ -88,6 +88,13 @@ merging) and the reminders are also tested on their own:
 
     cd android && ANDROID_HOME=/opt/android-sdk ./gradlew :app:testDebugUnitTest
 
+Those run the app's code, not the app as installed. That is for
+`e2e/test_emulator.py`, with an emulator: it opens the "Organizer dev" that will be
+published, then the same app built for local servers, where it logs in, syncs both
+ways with the websites and keeps its data when closed. GitHub runs it for every
+push to `dev` (`scripts/emulator.sh` starts the emulator there), and nothing is
+published if it fails.
+
 The server has no hardware virtualization, so the emulator only runs in slow
 software mode and can take all the CPU and memory. Limit it, and don't build or
 run browsers at the same time:

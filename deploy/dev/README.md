@@ -21,8 +21,10 @@ go live. Behind a password (asked once per browser) and not in search engines.
 
 The Android app comes along: see below.
 
-Going live is separate and manual: merge `dev` into `main`, then deploy on the
-server as described in the main README.
+It keeps the last 10 builds in `/opt/dev/builds/`, for going live.
+
+Going live is separate and manual: merge `dev` into `main`, then run `deploy-live`
+on the server, see [../live/README.md](../live/README.md).
 
 ## "Organizer dev", the Android app
 

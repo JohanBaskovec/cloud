@@ -12,7 +12,9 @@ personal data, and don't put them in code comments, tests or commit messages.
 Work on a branch, merge it into `dev`: GitHub tests it and the dev sites
 (https://todo-dev.johanbaskovec.fr etc.) update by themselves, see
 `deploy/dev/README.md`. `main` is what's live: merge `dev` into it only when
-the user says so; deploying it is a separate, manual step on the server.
+the user says so, without a merge commit (`git push origin origin/dev:main`).
+Deploying it is a separate step on the server, also only when the user says so:
+`deploy-live cloud`, see `deploy/live/README.md`.
 
 ## Where to do what
 

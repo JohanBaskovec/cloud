@@ -9,6 +9,7 @@ set -euo pipefail
 
 BIN=/opt/dev/bin
 VERSIONS=/opt/dev/versions # what is installed, by project
+BUILDS=/opt/dev/builds     # the last 10 of each project, by commit: deploy-live uses them
 DOWNLOAD=/opt/dev/download # https://dev.johanbaskovec.fr/android/
 SIGNING=/etc/dev-signing   # the dev app's own key, readable by dev-signer only
 SDK=/opt/android-sdk/build-tools/37.0.0
@@ -54,6 +55,16 @@ HTML
     echo "android: $version signed"
 }
 
+keep_build() { # repository commit programs...
+    local dir=$BUILDS/$1 commit=$2
+    shift 2
+    rm -rf "$dir/.new" && mkdir -p "$dir/.new" &&
+        (cd "$tmp/new" && install -m 755 -- "$@" "$dir/.new/") &&
+        rm -rf "${dir:?}/$commit" && mv "$dir/.new" "$dir/$commit" || return 1
+    # shellcheck disable=SC2012
+    (cd "$dir" && ls -1t | tail -n +11 | xargs -r rm -rf)
+}
+
 update() { # repository, apps...
     local repo=$1 url version commit sum app port
     shift
@@ -75,6 +86,7 @@ update() { # repository, apps...
     for app in "$@"; do
         [ -f "$tmp/new/$app" ] && [ ! -L "$tmp/new/$app" ] || { echo "$repo: $app isn't a program"; return 1; }
     done
+    keep_build "$repo" "$commit" "$@" || { echo "$repo: can't keep the build for deploy-live"; status=1; }
     for app in "$@"; do
         install -m 755 -o root -g root "$tmp/new/$app" "$BIN/$app.new" && mv "$BIN/$app.new" "$BIN/$app" ||
             { echo "$repo: can't install $app"; return 1; }

@@ -46,10 +46,36 @@ jobs:
       - run: >
           sudo env -i $CLEAN
           scripts/ci-run.sh /root/e2e-venv/bin/python -I android/e2e/test_android.py
-      # "Organizer dev", not signed: the server does that, the key is only there.
+
+  # "Organizer dev": made, then opened and used on an emulator. Not signed: the
+  # server does that, the key is only there.
+  android-app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CLEAN: >-
+        HOME=/root LANG=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        ANDROID_HOME=/opt/android-sdk JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo -H bash scripts/cloud-setup.sh
+      - run: sudo -H bash -c '. ~/.cargo/env && cargo build -p todo -p calendar -p notes'
+      - run: sudo install -D android/ci-mirror.init.gradle.kts /root/.gradle/init.d/ci-mirror.init.gradle.kts
       - working-directory: android
-        run: sudo env -i $CLEAN ../scripts/ci-run.sh ./gradlew -q :app:assembleDev -PdevBuild=${{ github.run_number }}
-      - run: cp android/app/build/outputs/apk/dev/app-dev-unsigned.apk organizer-dev.apk
+        run: |
+          build() { # name, gradle options: the APK to publish, and the same for the test's local servers
+            sudo env -i $CLEAN ../scripts/ci-run.sh ./gradlew -q :app:assembleDev -PdevBuild=${{ github.run_number }} "${@:2}"
+            cp app/build/outputs/apk/dev/app-dev-unsigned.apk "../$1.apk"
+          }
+          build organizer-dev
+          build local -PtodoUrl=http://localhost:3971 -PcalendarUrl=http://localhost:3972 -PnotesUrl=http://localhost:3973
+          sudo env -i $CLEAN ./gradlew --stop
+      - run: sudo env -i $CLEAN scripts/ci-run.sh scripts/emulator.sh
+      - run: >
+          sudo env -i $CLEAN
+          scripts/ci-run.sh /root/e2e-venv/bin/python -I android/e2e/test_emulator.py organizer-dev.apk local.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
@@ -73,7 +99,7 @@ jobs:
           retention-days: 1
 
   publish:
-    needs: [web-tests, android-tests, build]
+    needs: [web-tests, android-tests, android-app, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

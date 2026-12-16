@@ -1,0 +1,45 @@
+# Going live
+
+    deploy-live cloud        # todo, calendar and notes
+    deploy-live site         # johanbaskovec.fr
+    deploy-live try cloud    # only a trial of the newest dev build; changes nothing
+
+Only run by hand, as root, when the change should really go live. First merge
+`dev` into `main` without a new commit, so that `main` is exactly what was tested:
+
+    git fetch && git push origin origin/dev:main
+
+Nothing is built on the server: `dev-update` keeps the last 10 builds that
+passed GitHub's tests and were installed on the dev sites
+(`/opt/dev/builds/<repository>/<commit>/`), and `deploy-live` takes the one of
+`main`. If it isn't there, it says so and stops.
+
+## What it does
+
+1. **Trial:** each new program starts on a copy of the live data, without a
+   network, so it can't send the reminders or e-mails in it. If one doesn't
+   answer, it stops there: nothing was changed. The copy is deleted.
+2. **Backup:** it stops the apps and saves the databases and the old programs in
+   `/var/backups/live/<repository>/<date>/` (root only, the last 5).
+3. **New programs**, and the apps start again. They are away for a few seconds;
+   the websites work offline in the meantime.
+4. **Check:** each app must answer, read its accounts and still run 5 seconds
+   later. Otherwise the old programs come back. The data only goes back if the new
+   programs changed its format, because the old ones can't read it any more; what
+   was saved in those seconds is then lost. The same happens if it's interrupted.
+
+`/var/backups/live/<repository>/live` has the commit that is live and since when.
+
+Not included: changes to service files (`<app>/deploy/`) and nginx
+(`../nginx/`), to be copied by hand before, and the Android app.
+
+## Going back later
+
+If a problem only shows up later, put the previous programs back, for example
+for the notes (this works as long as the data's format didn't change):
+
+    install -m 755 /var/backups/live/cloud/<date>/notes /usr/local/bin/notes
+    systemctl restart notes
+
+Installed as `/usr/local/sbin/deploy-live`. It reads where the programs and
+databases are from the services themselves.

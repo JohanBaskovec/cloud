@@ -55,7 +55,8 @@ android {
             applicationIdSuffix = ".dev"
             signingConfig = null
             for (app in listOf("todo", "calendar", "notes")) {
-                buildConfigField("String", "${app.uppercase()}_URL", "\"https://$app-dev.johanbaskovec.fr\"")
+                val url = providers.gradleProperty("${app}Url").getOrElse("https://$app-dev.johanbaskovec.fr") // others: for the emulator test
+                buildConfigField("String", "${app.uppercase()}_URL", "\"$url\"")
             }
             buildConfigField("String", "COOKIE_NAME", "\"session_dev\"")
             manifestPlaceholders["label"] = "Organizer dev"

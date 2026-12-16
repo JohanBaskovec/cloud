@@ -82,14 +82,15 @@ counts and sizes.
 ## Deploy (on this server)
 
 The `dev` branch is deployed by itself to the dev sites, see
-[deploy/dev/README.md](deploy/dev/README.md). The live apps are deployed by hand:
+[deploy/dev/README.md](deploy/dev/README.md). To go live, merge `dev` into `main`
+and run one command, which takes the programs already tested on the dev sites, makes
+a backup and goes back by itself if an app doesn't answer
+(see [deploy/live/README.md](deploy/live/README.md)):
+
+    deploy-live cloud
 
 Each app runs as a systemd service under the `webapps` user, behind nginx and
-Cloudflare. To deploy a new version of an app:
-
-    cargo build --release -p calendar
-    install -m 755 target/release/calendar /usr/local/bin/calendar
-    systemctl restart calendar
+Cloudflare.
 
 Service files are in each app's `deploy/` folder (copy to `/etc/systemd/system/`).
 Data lives in `/var/lib/<app>/` and `/var/lib/accounts/`. Nightly copies of the
