@@ -139,8 +139,7 @@ with tempfile.TemporaryDirectory() as tmp:
         open_app()
         tap("Create an account")
         wait_for("I already have an account")
-        log_in()  # the same fields
-        tap("Create an account", last=True)  # the button, below the title
+        log_in()  # the same fields; Enter in the password creates the account
         tap("I have saved my recovery key")
         tap("Continue")
         wait_for("Nothing to do here. Add something below.")
