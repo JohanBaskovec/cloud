@@ -9,7 +9,8 @@ Run every hour by .github/workflows/live-check.yml. For each app it looks for a
 commit of the branch (the newest first) whose files are all what the site
 serves: those of <app>/static/ and common/static/, at their path, and
 index.html at "/". A file the site doesn't serve (404) is skipped: it can't run
-in the page. sw.js is compared without the version number the app puts in it.
+in the page. sw.js is compared without the version number the app puts in it,
+the pages without the statistics script Cloudflare adds.
 Exits with 1 if a site serves something that isn't in any commit.
 
 It only sees what the site shows to a stranger: a server that serves its own
@@ -76,7 +77,16 @@ class Site:
         return self.cache[path]
 
 
+# Cloudflare's "Web Analytics" adds this before </body> (the sites' CSP stops it
+# from running anyway). Only Cloudflare's own script, checked by its hash.
+CLOUDFLARE_BEACON = re.compile(
+    rb'<script [^<>]*src="https://static\.cloudflareinsights\.com/beacon\.min\.js/[^"<>]*" '
+    rb'integrity="sha512-[A-Za-z0-9+/=]+"[^<>]*></script>\n?(?=</body>)')
+
+
 def same(path: str, served: bytes, blob: str, blobs: dict[str, bytes]) -> bool:
+    if path == "" or path.endswith(".html"):
+        served = CLOUDFLARE_BEACON.sub(b"", served, count=1)
     if blob_id(served) == blob:
         return True
     if path.rsplit("/", 1)[-1] != "sw.js":
