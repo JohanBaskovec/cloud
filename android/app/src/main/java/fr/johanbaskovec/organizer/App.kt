@@ -74,8 +74,14 @@ open class App : Application() {
 
     suspend fun updateReminders() = reminders.update(repository, calendar)
 
-    /** Everything, as when the app is opened. Returns false if something should be tried again later. */
-    suspend fun syncAll(): Boolean {
+    /**
+     * Everything, as when the app is opened, and after a new password, what's
+     * still encrypted with the previous key. Returns false if something should
+     * be tried again later.
+     */
+    suspend fun syncAll(): Boolean = syncEach() && account.finishKeyChange(::syncEach)
+
+    private suspend fun syncEach(): Boolean {
         val results = listOf(repository.sync(), calendar.sync(), notes.sync())
         return results.all { it }
     }

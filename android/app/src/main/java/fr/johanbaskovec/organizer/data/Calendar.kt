@@ -6,7 +6,9 @@ import kotlinx.serialization.json.Json
 
 // Calendar events, with the same fields and encrypted format as the website
 // (calendar/static/store.js, now removed). Times stay readable for the server
-// (it sent the websites' reminders); the rest is encrypted.
+// (it sent the websites' reminders, and will tell when its owner is busy); the
+// rest is encrypted. The encrypted part also has a copy of the times, so that
+// the server can't move an event unseen.
 
 const val MAX_EVENT_TITLE = 500
 const val MAX_EVENT_NOTES = 10_000
@@ -66,6 +68,7 @@ data class CalendarEvent(
 val EVENT_REMINDERS: List<Int?> = listOf(null, 0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080)
 
 // ---- What's inside the encrypted part: {title, notes, reminder}, plus {repeat, exdates} for a series ----
+// ---- and {start, end, all_day, series_id}: the readable ones, as this device sent them ----
 
 @Serializable
 private data class EventSecret(
@@ -74,6 +77,15 @@ private data class EventSecret(
     val reminder: Int? = null,
     val repeat: Repeat? = null,
     val exdates: List<String>? = null,
+    /**
+     * Copies of the readable fields: those count, whatever the server says.
+     * Missing (null [start]) in events saved before, by the website or an older
+     * app, which leave them out when they save: the readable ones count then.
+     */
+    val start: String? = null,
+    val end: String? = null,
+    @SerialName("all_day") val allDay: Boolean? = null,
+    @SerialName("series_id") val seriesId: String? = null,
 )
 
 /** Like JSON.stringify in the browser: fields that aren't set are left out. */
@@ -105,15 +117,28 @@ private fun eventContext(id: String) = "calendar-event:$id"
 
 fun CalendarEvent.encrypted(key: ByteArray): WireEvent {
     if (deleted) return WireEvent(id, "", allDay, start, end, null, seriesId, true, updatedAt)
-    val secret = if (repeat != null) EventSecret(title, notes, reminder, repeat, exdates) else EventSecret(title, notes, reminder)
+    val secret = EventSecret(
+        title, notes, reminder, repeat, exdates.takeIf { repeat != null },
+        start = start, end = end, allDay = allDay, seriesId = seriesId,
+    )
     val data = E2ee.encrypt(key, secretJson.encodeToString(secret), eventContext(id))
     return WireEvent(id, data, allDay, start, end, remindAt, seriesId, false, updatedAt)
 }
 
-/** null if it can't be decrypted: skipped, as on the website. */
-fun WireEvent.decrypted(key: ByteArray): CalendarEvent? {
+/** null if it can't be decrypted: skipped, as on the website. [old]: as for todos. */
+fun WireEvent.decrypted(key: ByteArray, old: List<ByteArray> = emptyList()): CalendarEvent? {
     if (deleted) return CalendarEvent(id, allDay = allDay, start = start, end = end, seriesId = seriesId, deleted = true, updatedAt = updatedAt)
-    return runCatching { secretJson.decodeFromString<EventSecret>(E2ee.decrypt(key, data, eventContext(id))) }.map {
-        CalendarEvent(id, it.title, it.notes, allDay, start, end, it.reminder, it.repeat, it.exdates ?: emptyList(), remindAt, seriesId, false, updatedAt)
+    return runCatching { secretJson.decodeFromString<EventSecret>(E2ee.decrypt(listOf(key) + old, data, eventContext(id))) }.map {
+        // With the copies, the server's version of the times doesn't matter.
+        val copied = it.start != null
+        CalendarEvent(
+            id, it.title, it.notes,
+            allDay = if (copied) it.allDay ?: false else allDay,
+            start = if (copied) it.start!! else start,
+            end = if (copied) it.end ?: end else end,
+            reminder = it.reminder, repeat = it.repeat, exdates = it.exdates ?: emptyList(), remindAt = remindAt,
+            seriesId = if (copied) it.seriesId else seriesId,
+            deleted = false, updatedAt = updatedAt,
+        )
     }.getOrNull()
 }

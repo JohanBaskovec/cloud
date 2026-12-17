@@ -20,7 +20,23 @@ import javax.crypto.spec.GCMParameterSpec
  * the session.
  */
 @Serializable
-class Session(val userId: Long, val username: String, val token: String, val dataKey: ByteArray, @Transient val admin: Boolean? = null)
+class Session(
+    val userId: Long,
+    val username: String,
+    val token: String,
+    val dataKey: ByteArray,
+    /**
+     * After a new password (and so a new [dataKey]) on any device, until all
+     * the data is encrypted again with the new key: the previous keys, to read
+     * what isn't yet ([Account.finishKeyChange]).
+     */
+    val oldKeys: List<ByteArray> = emptyList(),
+    /** The same, locked by [dataKey], as the server gave them. */
+    val lockedOldKeys: String? = null,
+    @Transient val admin: Boolean? = null,
+    /** The server's token for this phone in this account, after a login: see [SessionStore.device]. */
+    @Transient val device: String? = null,
+)
 
 /** Encrypts the session for storage. */
 interface Vault {
@@ -76,7 +92,29 @@ class SessionStore(context: Context, private val vault: Vault, name: String = "s
         prefs.edit(commit = true) { putString("session", Base64.encodeToString(sealed, Base64.NO_WRAP)) }
     }
 
-    fun clear() = prefs.edit(commit = true) { remove("session"); remove("admin") }
+    /** Logging out keeps the [device] tokens. */
+    fun clear() = prefs.edit(commit = true) { remove("session"); remove("admin"); remove("encrypting-again") }
+
+    /**
+     * The token the server gave this phone for [username]'s account, sent with
+     * the next logins: too many wrong passwords from other devices (someone
+     * guessing) don't block this one. Kept after logging out, for logging in
+     * again. It doesn't open anything by itself (the password is still needed),
+     * so it isn't encrypted.
+     */
+    fun device(username: String): String? = prefs.getString(deviceKey(username), null)
+
+    fun saveDevice(username: String, token: String) = prefs.edit(commit = true) { putString(deviceKey(username), token) }
+
+    private fun deviceKey(username: String) = "device:" + username.trim().lowercase()
+
+    /**
+     * The previous data keys (locked, as [Session.lockedOldKeys]) whose data
+     * this phone has queued to send again with the new key: once per change.
+     */
+    var encryptingAgain: String?
+        get() = prefs.getString("encrypting-again", null)
+        set(value) = prefs.edit(commit = true) { if (value == null) remove("encrypting-again") else putString("encrypting-again", value) }
 
     /** May the account invite people? null: not known (an older version's session). Nothing secret. */
     var admin: Boolean?

@@ -17,6 +17,13 @@ interface AccountData {
 
     /** Forget this phone's copy; with [keepUnsent], unless some changes haven't reached the server. */
     suspend fun loggedOut(keepUnsent: Boolean)
+
+    /**
+     * After a new data key ([Account.finishKeyChange]): send again, encrypted
+     * with it, what may still be encrypted with a previous one ([first]: the
+     * first time for this key). Returns true when nothing is left to send.
+     */
+    suspend fun encryptAgain(session: Session, first: Boolean): Boolean
 }
 
 /**
@@ -41,6 +48,7 @@ class Account(
 
     private val data = mutableListOf<AccountData>()
     private val lock = Mutex()
+    private val keyChange = Mutex()
     private var opened = false
 
     /** Called after logging in or out, for the reminders. */
@@ -63,7 +71,8 @@ class Account(
     suspend fun login(username: String, password: String) {
         if (username.isBlank() || password.isEmpty()) throw UserError(Texts.get(R.string.error_fill_username_password))
         open()
-        start(withContext(Dispatchers.Default) { api.login(username.trim(), password) })
+        val device = withContext(io) { sessions.device(username) }
+        start(withContext(Dispatchers.Default) { api.login(username.trim(), password, device) })
     }
 
     /**
@@ -93,20 +102,80 @@ class Account(
     }
 
     /**
-     * A new password, with the [current] one. This phone stays logged in; the
-     * other devices are logged out and log in again with the new password.
+     * A new password, with the [current] one, and a new data key and recovery
+     * key: whoever had the previous ones can't read what's written from now
+     * on ([finishKeyChange] encrypts the rest again). This phone stays logged
+     * in, with a new session token (a stolen copy of the previous one stops
+     * working); the other devices are logged out and log in again with the new
+     * password. Returns the new recovery key, to show once; null with a server
+     * that can't change the data key (the recovery key stays).
      */
-    suspend fun changePassword(current: String, newPassword: String) {
+    suspend fun changePassword(current: String, newPassword: String): String? {
         val session = _session.value ?: throw UserError(Texts.get(R.string.error_logged_out))
         if (current.isEmpty() || newPassword.isEmpty()) throw UserError(Texts.get(R.string.error_fill_all))
-        withContext(Dispatchers.Default) {
+        return withContext(Dispatchers.Default) {
             Passwords.check(newPassword, session.username)
             try {
-                api.changePassword(session, current, newPassword)
+                val changed = api.changePassword(session, current, newPassword)
+                withContext(io) {
+                    lock.withLock {
+                        changed.device?.let { sessions.saveDevice(session.username, it) }
+                        if (changed.session != null && _session.value === session) {
+                            sessions.save(changed.session)
+                            _session.value = changed.session
+                        }
+                    }
+                }
+                changed.recoveryKey
             } catch (e: AuthRequired) {
-                sessionEnded(session)
+                if (e is PasswordChangeUnsure) sessionEnded(session, e.message ?: "") else sessionEnded(session)
                 throw UserError(e.message ?: "")
             }
+        }
+    }
+
+    /**
+     * After a new password (on this phone or another one, which gave a new
+     * data key): everything still encrypted with a previous key is sent again,
+     * encrypted with the new one; then the server forgets the previous keys,
+     * and whoever had them reads nothing more. Bit by bit, after each
+     * successful [syncAll] (which it calls too): false if it should be tried
+     * again later.
+     */
+    suspend fun finishKeyChange(syncAll: suspend () -> Boolean): Boolean {
+        if (!keyChange.tryLock()) return true // under way
+        try {
+            val session = _session.value ?: return true
+            val locked = session.lockedOldKeys ?: return true
+            // Everything this phone has (it just synced), once per key change; then what's left.
+            if (withContext(io) { sessions.encryptingAgain } != locked) {
+                for (store in data) store.encryptAgain(session, first = true)
+                withContext(io) { sessions.encryptingAgain = locked }
+                if (!syncAll()) return false
+            }
+            for (store in data) if (!store.encryptAgain(session, first = false)) return false
+            withContext(io) { api.keysDone(locked, session.token) }
+            // Not done: another device finished first (another new password would have logged this one out).
+            withContext(io) {
+                lock.withLock {
+                    if (_session.value !== session) return@withLock
+                    val now = Session(session.userId, session.username, session.token, session.dataKey, admin = session.admin)
+                    sessions.save(now)
+                    sessions.encryptingAgain = null
+                    _session.value = now
+                }
+            }
+            return true
+        } catch (_: AuthRequired) {
+            _session.value?.let { sessionEnded(it) }
+            return true
+        } catch (_: OfflineError) {
+            return false
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            return false // a server error: next time
+        } finally {
+            keyChange.unlock()
         }
     }
 
@@ -142,6 +211,7 @@ class Account(
             lock.withLock {
                 for (store in data) store.loggedIn(session.userId)
                 sessions.save(session)
+                session.device?.let { sessions.saveDevice(session.username, it) }
                 sessions.admin = session.admin
                 _admin.value = session.admin
                 _loggedOutNotice.value = ""
@@ -160,10 +230,10 @@ class Account(
         }
     }
 
-    /** The server no longer accepts the session (logged out in another app, or expired). */
-    suspend fun sessionEnded(session: Session) {
+    /** The server no longer accepts the session (logged out in another app, or expired); [notice]: why, for the login screen. */
+    suspend fun sessionEnded(session: Session, notice: String = Texts.get(R.string.logged_out_notice)) {
         if (_session.value !== session) return // already handled
-        _loggedOutNotice.value = Texts.get(R.string.logged_out_notice)
+        _loggedOutNotice.value = notice
         withContext(io) { end(keepUnsent = true) }
     }
 

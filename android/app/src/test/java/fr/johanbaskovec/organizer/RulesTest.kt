@@ -27,6 +27,11 @@ class RulesTest {
             val error = runCatching { E2ee.passwordKeys("a password", "c29tZXNhbHRzb21lc2FsdA", weak) }.exceptionOrNull()
             assertTrue("$weak: $error", error is UserError && error.message!!.contains("weaker protection"))
         }
+        // Nor ask for more than a phone can do (it would crash at every login).
+        for (huge in listOf("argon2id-2000000000-3-1", "argon2id-262145-3-1", "argon2id-65536-17-1", "argon2id-65536-3-17")) {
+            val error = runCatching { E2ee.passwordKeys("a password", "c29tZXNhbHRzb21lc2FsdA", huge) }.exceptionOrNull()
+            assertTrue("$huge: $error", error is UserError && error.message!!.contains("this phone can’t compute"))
+        }
         for (unknown in listOf("pbkdf2-sha256-600000", "argon2id-99999999999-3-1", "argon2id-65536-3")) {
             val error = runCatching { E2ee.argon2Params(unknown) }.exceptionOrNull()
             assertTrue("$unknown: $error", error is UserError && error.message!!.contains("out of date"))
@@ -75,6 +80,22 @@ class RulesTest {
         assertEquals("été 🏖", E2ee.decrypt(key, sealed, "todo:1"))
         assertThrows(Exception::class.java) { E2ee.decrypt(key, sealed, "todo:2") }
         assertNotEquals(sealed, E2ee.encrypt(key, "été 🏖", "todo:1"))
+    }
+
+    @Test fun `after a new data key, the previous ones go along, locked by it, and still open what they encrypted`() {
+        val (k1, k2, k3) = List(3) { E2ee.newDataKey() }
+        val locked = E2ee.lockOldKeys(k3, listOf(k2, k1))
+        assertTrue(locked.startsWith("v1."))
+        assertEquals(listOf(k2, k1).map { it.toList() }, E2ee.unlockOldKeys(k3, locked).map { it.toList() })
+        assertThrows(Exception::class.java) { E2ee.unlockOldKeys(k2, locked) }
+        // A value encrypted with a data key isn't a list of keys, even with the same key.
+        assertThrows(Exception::class.java) { E2ee.unlockOldKeys(k3, E2ee.encrypt(k3, "x".repeat(32), "todo:1")) }
+        val old = WireTodo("a", E2ee.encrypt(k1, """{"title":"before"}""", "todo:a"), updatedAt = 5000)
+        assertTrue(old.decrypted(k3).unreadable)
+        assertEquals("before", old.decrypted(k3, listOf(k2, k1)).title)
+        val event = CalendarEvent("e", "Dentist", start = "2026-12-18T10:00:00Z", end = "2026-12-18T11:00:00Z", updatedAt = 1)
+        assertNull(event.encrypted(k1).decrypted(k3))
+        assertEquals(event, event.encrypted(k1).decrypted(k3, listOf(k1)))
     }
 
     @Test fun `a todo that can't be decrypted is shown as such, an old one gets defaults`() {

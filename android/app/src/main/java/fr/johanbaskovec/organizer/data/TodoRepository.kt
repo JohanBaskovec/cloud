@@ -95,6 +95,23 @@ class TodoRepository(
         }
     }
 
+    /** Every todo and list goes again, as it is (the same version: it only changes key). */
+    override suspend fun encryptAgain(session: Session, first: Boolean): Boolean = withContext(io) {
+        dbLock.withLock {
+            if (first) db.transaction {
+                val queued = db.pending().mapTo(HashSet()) { it.kind to it.id }
+                for (t in db.todos()) if (!t.deleted && !t.unreadable && (LocalDb.Kind.TODO to t.id) !in queued) {
+                    db.queue(LocalDb.Pending(LocalDb.Kind.TODO, t.id, t.updatedAt))
+                }
+                for (l in db.lists()) if (!l.deleted && (LocalDb.Kind.LIST to l.id) !in queued) {
+                    db.queue(LocalDb.Pending(LocalDb.Kind.LIST, l.id, l.updatedAt))
+                }
+            }
+            refresh()
+            db.pendingCount() == 0
+        }
+    }
+
     // ---- Edits ----
 
     /** Newest edit wins on the server, so make sure this one counts as newer. */
@@ -212,8 +229,8 @@ class TodoRepository(
             lists = sent.filter { it.kind == LocalDb.Kind.LIST }.mapNotNull { db.list(it.id) }
         }
         val reply = api.sync(SyncRequest(cursor, todos.map { it.encrypted(key) }, lists.map { it.encrypted(key) }), session.token)
-        val newTodos = reply.todos.map { it.decrypted(key) }
-        val newLists = reply.lists.mapNotNull { it.decrypted(key) }
+        val newTodos = reply.todos.map { it.decrypted(key, session.oldKeys) }
+        val newLists = reply.lists.mapNotNull { it.decrypted(key, session.oldKeys) }
 
         val more = dbLock.withLock {
             if (account.session.value !== session) return false // logged out meanwhile

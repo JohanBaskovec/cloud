@@ -4,7 +4,10 @@
 # (.github/workflows/dev.yml) as the release "dev-build":
 #   version.txt     "<commit> <SHA-256 of build.tar.gz>", uploaded last
 #   build.tar.gz    the programs
-# The server fetches it, so GitHub has no access to the server. "Organizer
+# The checksum only shows the download is complete: anyone who can publish
+# there could write both. So each program is also checked against GitHub's
+# signed proof that dev.yml built it from that commit of dev, as deploy-live
+# does. The server fetches it all, so GitHub has no access to the server. "Organizer
 # dev", the Android app, is in the same release, signed by GitHub: the server
 # has nothing to do with it.
 set -euo pipefail
@@ -15,6 +18,35 @@ BUILDS=/opt/dev/builds     # the last 10 of each project, by commit: deploy-live
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 status=0
+
+# Was this program built by GitHub's dev.yml, from this commit of dev? GitHub
+# publishes a signed proof for each ("attest-build-provenance"), found by the
+# program's sha256. The same check as deploy-live's.
+built_by_github() { # program repository commit
+    local digest answer
+    digest=$(sha256sum "$1" | cut -d' ' -f1)
+    answer=$(curl -fsS -m 20 -H 'Accept: application/vnd.github+json' \
+        "https://api.github.com/repos/JohanBaskovec/$2/attestations/sha256:$digest") || return 1
+    python3 -I -c '
+import base64, json, sys, urllib.request
+repo, commit, digest = sys.argv[1:]
+for attestation in json.loads(sys.stdin.read()).get("attestations", []):
+    bundle = attestation.get("bundle")
+    if not bundle and attestation.get("bundle_url"):
+        with urllib.request.urlopen(attestation["bundle_url"], timeout=20) as response:
+            bundle = json.load(response)
+    statement = json.loads(base64.b64decode(bundle["dsseEnvelope"]["payload"]))
+    if statement.get("predicateType") != "https://slsa.dev/provenance/v1":
+        continue
+    build = statement["predicate"]["buildDefinition"]
+    workflow = build["externalParameters"]["workflow"]
+    if (any(s["digest"].get("sha256") == digest for s in statement["subject"])
+            and workflow["repository"].lower() == f"https://github.com/johanbaskovec/{repo}".lower()
+            and workflow["path"] == ".github/workflows/dev.yml" and workflow["ref"] == "refs/heads/dev"
+            and any(d.get("digest", {}).get("gitCommit") == commit for d in build["resolvedDependencies"])):
+        sys.exit(0)
+sys.exit(1)' "$2" "$3" "$digest" <<<"$answer"
+}
 
 keep_build() { # repository commit programs...
     local dir=$BUILDS/$1 commit=$2
@@ -46,6 +78,11 @@ update() { # repository, apps...
     tar -xzf "$tmp/build.tar.gz" -C "$tmp/new" --no-same-owner --no-same-permissions -- "$@" || { echo "$repo: incomplete build"; return 1; }
     for app in "$@"; do
         [ -f "$tmp/new/$app" ] && [ ! -L "$tmp/new/$app" ] || { echo "$repo: $app isn't a program"; return 1; }
+        # Tried again at the next check: GitHub may just not answer now.
+        if [ "$repo" = cloud ]; then
+            built_by_github "$tmp/new/$app" "$repo" "$commit" ||
+                { echo "$repo: GitHub has no proof that it built $app from ${commit:0:7} (or can't be reached): not installed"; return 1; }
+        fi
     done
     keep_build "$repo" "$commit" "$@" || { echo "$repo: can't keep the build for deploy-live"; status=1; }
     for app in "$@"; do

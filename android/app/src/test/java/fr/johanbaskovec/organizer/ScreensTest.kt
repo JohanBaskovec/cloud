@@ -1,7 +1,10 @@
 package fr.johanbaskovec.organizer
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.os.Looper
+import android.view.WindowManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
@@ -90,10 +93,19 @@ class ScreensTest {
         }
         ui.onNode(key).assertExists()
         shot("recovery-key")
+        // Not in screenshots or the list of recent apps while it's shown; copied as sensitive.
+        fun secure() = ui.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+        assertTrue(secure())
+        ui.onNodeWithText("Copy").performClick()
+        waitForText("Copied")
+        val copied = ui.activity.getSystemService(ClipboardManager::class.java).primaryClip!!
+        assertTrue(Regex("([0-9A-Z]{4}-){6}[0-9A-Z]{2}").matches(copied.getItemAt(0).text))
+        assertTrue(copied.description.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
         ui.onNodeWithText("Continue").assertIsNotEnabled()
         ui.onNodeWithText("I have saved my recovery key").performClick()
         ui.onNodeWithText("Continue").assertIsEnabled().performClick()
         waitForText("Nothing to do here. Add something below.")
+        assertFalse(secure())
         assertEquals(name, app.account.session.value!!.username)
         // A new password, with the current one.
         ui.onNodeWithContentDescription("Menu").performClick()
@@ -109,7 +121,12 @@ class ScreensTest {
         ui.onNodeWithText("Current password").performTextClearance()
         ui.onNodeWithText("Current password").performTextInput("$password, mais pas le même")
         ui.onNodeWithText("Change").performClick()
-        waitFor("the new password", 60) { ui.onAllNodesWithText("The password has been changed.").fetchSemanticsNodes().isNotEmpty() }
+        // A new data key, and so a new recovery key, shown once.
+        waitFor("the new recovery key", 60) { ui.onAllNodesWithText("Your recovery key").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(key).assertExists()
+        ui.onNodeWithText("I have saved my recovery key").performClick()
+        ui.onNodeWithText("Continue").assertIsEnabled().performClick()
+        waitFor("the new password") { ui.onAllNodesWithText("The password has been changed.").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Close").performClick()
         ui.onNodeWithText("Nothing to do here. Add something below.").assertExists()
 

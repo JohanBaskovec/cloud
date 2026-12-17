@@ -127,7 +127,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit { putString("calendar-view", value.name.lowercase()) }
     }
 
-    /** Shown once, right after creating the account; kept nowhere else. */
+    /** Shown once, right after creating the account or changing the password; kept nowhere else. */
     val recoveryKey = MutableStateFlow<String?>(null)
 
     fun showAuth(screen: AuthScreen) {
@@ -196,7 +196,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val result = try {
                 sameTwice(password, again)
-                account.changePassword(current, password)
+                // A new recovery key: shown once, as for a new account.
+                account.changePassword(current, password)?.let { recoveryKey.value = it }
+                sync() // the data, encrypted again with the new key
                 PasswordChange.Done
             } catch (e: Exception) {
                 val known = e is UserError || e is OfflineError

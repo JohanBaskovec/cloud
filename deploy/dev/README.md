@@ -15,9 +15,12 @@ except the API addresses "Organizer dev" uses.
 2. GitHub Actions (`.github/workflows/dev.yml` in each repository) builds it and
    runs the tests. Only if everything passes, it publishes the programs as the
    release `dev-build`. GitHub also publishes a signed proof that it built each
-   program from that commit, which `deploy-live` checks.
+   program from that commit, which `dev-update` and `deploy-live` check.
 3. The server checks for a new build every 2 minutes (`dev-update.timer`),
-   verifies its checksum, installs it in `/opt/dev/bin` and restarts the apps.
+   verifies its checksum and GitHub's proof for each program of this
+   repository, installs it in `/opt/dev/bin` and restarts the apps. Without a
+   proof (GitHub unreachable, or programs published by someone else), nothing
+   is installed and it tries again at the next check.
 
 The Android app comes along: see below.
 

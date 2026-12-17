@@ -27,6 +27,11 @@ pub enum AppError {
     TooManyRequests,
     #[error("too many failed attempts from this connection, please try again in an hour")]
     TooManyFailures,
+    #[error(
+        "too many failed attempts for this account from new devices, please try again in an hour, \
+         from a device that already logged into it, or with the recovery key"
+    )]
+    AccountProtected,
     #[error(transparent)]
     Db(#[from] sqlx::Error),
     #[error("{0}")]
@@ -41,7 +46,7 @@ impl IntoResponse for AppError {
             AppError::Conflict(_) => StatusCode::CONFLICT,
             AppError::Forbidden(_) => StatusCode::FORBIDDEN,
             AppError::NotFound => StatusCode::NOT_FOUND,
-            AppError::TooManyRequests | AppError::TooManyFailures => StatusCode::TOO_MANY_REQUESTS,
+            AppError::TooManyRequests | AppError::TooManyFailures | AppError::AccountProtected => StatusCode::TOO_MANY_REQUESTS,
             AppError::Db(_) | AppError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let message = if status.is_server_error() {

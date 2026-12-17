@@ -42,6 +42,9 @@ pub struct Event {
     #[serde(default)]
     deleted: bool,
     updated_at: i64,
+    /// The change number: what the cursor is made of.
+    #[serde(skip)]
+    rev: i64,
 }
 
 #[derive(Deserialize)]
@@ -62,7 +65,7 @@ pub struct SyncResponse {
 // A macro, not a const: sqlx only accepts SQL fixed at compile time (`concat!`).
 macro_rules! event_columns {
     () => {
-        "id, data, all_day, start_at, end_at, remind_at, series_id, deleted, updated_at"
+        "id, data, all_day, start_at, end_at, remind_at, series_id, deleted, updated_at, rev"
     };
 }
 
@@ -78,16 +81,16 @@ pub async fn sync(
         validate(change)?;
     }
 
+    // One transaction for the writes and the reads: the cursor returned must
+    // match exactly the events returned, even if another device syncs now
+    // (read apart, a change made in between was skipped for good).
     let mut tx = state.db.begin().await?;
     for e in &req.changes {
         save_change(&mut tx, user.id, e).await?;
     }
-    tx.commit().await?;
 
     // Everything newer than the device's cursor. A brand-new device (cursor 0)
-    // doesn't need deleted events. Also return the current version of every
-    // event the device just sent: if its edit lost to a newer one, the device
-    // must get the winner even when that one is older than its cursor.
+    // doesn't need deleted events.
     let mut events: Vec<Event> = sqlx::query_as(concat!(
         "SELECT ", event_columns!(), " FROM events
          WHERE user_id = ? AND rev > ? AND NOT (? = 0 AND deleted)"
@@ -95,25 +98,27 @@ pub async fn sync(
     .bind(user.id)
     .bind(req.cursor)
     .bind(req.cursor)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await?;
+    // Changes are numbered in commit order (SQLite has one writer at a time),
+    // so everything up to the highest number read has been read.
+    let cursor = events.iter().map(|e| e.rev).fold(req.cursor, i64::max);
+    // Also the current version of every event the device just sent: if its
+    // edit lost to a newer one, the device must get the winner even when that
+    // one is older than its cursor.
     for e in &req.changes {
         if !events.iter().any(|x| x.id == e.id) {
             let current: Option<Event> =
                 sqlx::query_as(concat!("SELECT ", event_columns!(), " FROM events WHERE id = ? AND user_id = ?"))
                     .bind(&e.id)
                     .bind(user.id)
-                    .fetch_optional(&state.db)
+                    .fetch_optional(&mut *tx)
                     .await?;
             events.extend(current);
         }
     }
-
-    let (cursor,): (i64,) = sqlx::query_as("SELECT COALESCE(MAX(rev), 0) FROM events WHERE user_id = ?")
-        .bind(user.id)
-        .fetch_one(&state.db)
-        .await?;
-    Ok(Json(SyncResponse { cursor: cursor.max(req.cursor), events }))
+    tx.commit().await?;
+    Ok(Json(SyncResponse { cursor, events }))
 }
 
 type Tx = sqlx::Transaction<'static, sqlx::Sqlite>;

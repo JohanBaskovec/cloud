@@ -235,11 +235,35 @@ class NotesRepository(
 
     private fun context(id: String) = "note:$id"
 
-    /** A note from the server, decrypted. */
-    private fun open(row: Row, key: ByteArray): Note {
+    /** A note from the server, decrypted (with a previous data key if need be: [Session.oldKeys]). */
+    private fun open(row: Row, session: Session): Note {
         val note = Note(row.id, version = row.version, createdAt = row.createdAt, updatedAt = row.updatedAt)
-        return runCatching { note.with(json.decodeFromString<NoteContent>(E2ee.decrypt(key, row.data, context(row.id))).normalized()) }
+        val keys = listOf(session.dataKey) + session.oldKeys
+        return runCatching { note.with(json.decodeFromString<NoteContent>(E2ee.decrypt(keys, row.data, context(row.id))).normalized()) }
             .getOrElse { note.copy(unreadable = true) }
+    }
+
+    /**
+     * The server's notes still encrypted with a previous data key are sent
+     * again, encrypted with the new one, as they are: they keep their date.
+     * Returns true when there were none left.
+     */
+    override suspend fun encryptAgain(session: Session, first: Boolean): Boolean = withContext(io) {
+        syncLock.withLock {
+            if (account.session.value !== session) return@withContext false
+            val reply = api.notes(session.token, null)
+            if (!reply.ok) throw UserError(Texts.get(R.string.error_loading_notes, reply.code))
+            var none = true
+            for (row in json.decodeFromString<List<Row>>(reply.body)) {
+                if (runCatching { E2ee.decrypt(session.dataKey, row.data, context(row.id)) }.isSuccess) continue
+                // Opened by no key: nothing to do about it.
+                val plain = runCatching { E2ee.decrypt(session.oldKeys, row.data, context(row.id)) }.getOrNull() ?: continue
+                none = false
+                // Changed meanwhile: then with the new key (checked next time). The next sync gets the new version.
+                api.updateNote(row.id, E2ee.encrypt(session.dataKey, plain, context(row.id)), row.version, session.token, sameNote = true)
+            }
+            none
+        }
     }
 
     private fun conflictRow(reply: Api.Reply): Row? =
@@ -268,7 +292,7 @@ class NotesRepository(
         val conflict = conflictRow(reply)
         when {
             reply.ok -> sent(entry, note, json.decodeFromString(reply.body))
-            conflict != null -> outdated(note, open(conflict, session.dataKey), isNew)
+            conflict != null -> outdated(note, open(conflict, session), isNew)
             reply.code == 404 && !isNew -> recreate(note.id) // deleted on another device
             else -> throw UserError(if (reply.body.isEmpty()) Texts.get(R.string.error_saving_note, reply.code) else api.errorMessage(reply))
         }
@@ -331,7 +355,7 @@ class NotesRepository(
         val reply = api.deleteNote(entry.id, entry.version, session.token)
         val conflict = conflictRow(reply)
         // Changed on another device meanwhile: that version is kept.
-        val restored = conflict?.let { open(it, session.dataKey).copy(generation = 0) }
+        val restored = conflict?.let { open(it, session).copy(generation = 0) }
         if (restored == null && !reply.ok && reply.code != 404) {
             throw UserError(if (reply.body.isEmpty()) Texts.get(R.string.error_deleting_note, reply.code) else api.errorMessage(reply))
         }
@@ -364,7 +388,7 @@ class NotesRepository(
         if (!reply.ok) throw UserError(Texts.get(R.string.error_loading_notes, reply.code))
         val rows = json.decodeFromString<List<Row>>(reply.body)
         val known = versions.toMap()
-        val fresh = rows.filter { known[it.id] != it.version }.map { open(it, session.dataKey) }
+        val fresh = rows.filter { known[it.id] != it.version }.map { open(it, session) }
         val onServer = rows.mapTo(HashSet()) { it.id }
         locked {
             if (account.session.value !== session) return@locked

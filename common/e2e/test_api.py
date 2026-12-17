@@ -18,7 +18,9 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import uuid
 import urllib.error
 import urllib.request
 
@@ -104,13 +106,17 @@ with tempfile.TemporaryDirectory() as tmp:
         status, headers, body = request(PORTS["todo"], "/api/register", account)
         assert status == 200 and json.loads(body)["kdf"] == KDF and json.loads(body)["admin"], (status, body)
         cookie = session_of(headers)
-        assert request(PORTS["todo"], "/api/register", account)[0] == 409
+        device = json.loads(body)["device"]
+        assert re.fullmatch(r"[0-9a-f]{64}", device), body  # this device's token for the account
+        status, _, body = request(PORTS["todo"], "/api/register", account)
+        assert status == 403 and "invitation" in body, (status, body)  # not "taken": that needs an invitation
         for port in PORTS.values():  # one session for the three
             assert request(port, "/api/me", cookie=cookie)[0] == 200
         assert json.loads(request(PORTS["todo"], "/api/prelogin", {"username": user})[2])["salt"] == account["salt"]
         fake = json.loads(request(PORTS["todo"], "/api/prelogin", {"username": "nobody-here"})[2])
         assert fake == json.loads(request(PORTS["notes"], "/api/prelogin", {"username": "nobody-here"})[2]), fake
-        step("an account: registered once, one session for the three apps; unknown names get a stable fake salt")
+        step("an account: registered once, one session for the three apps; unknown names get a stable fake salt;"
+             " without an invitation, nobody learns which names are taken")
 
         # ---- Other accounts: by invitation only ----
         def new_account(**extra):
@@ -162,8 +168,8 @@ with tempfile.TemporaryDirectory() as tmp:
         step("the calendar still takes the reminder schedules of app 0.3 (ignored); unencrypted data is refused")
 
         # ---- Too many failed logins block that address for a while, not the account ----
-        def login(address, key=auth, name=user):
-            return request(PORTS["todo"], "/api/login", {"username": name, "auth_key": key}, address=address)
+        def login(address, key=auth, name=user):  # a known device: the account's own limit doesn't concern it
+            return request(PORTS["todo"], "/api/login", {"username": name, "auth_key": key, "device": device}, address=address)
         guesser = "203.0.113.7"
         for i in range(3):
             assert login(guesser)[0] == 200  # logging in doesn't use up the tries
@@ -185,6 +191,44 @@ with tempfile.TemporaryDirectory() as tmp:
         assert db("SELECT COUNT(*) FROM login_failures WHERE address = ?", guesser) == [(0,)]  # nothing left to remember
         step("10 wrong logins from one address block it (even the right key) for an hour, IPv6 by /64; never the account")
 
+        # ---- Guessing from many addresses: the account's known devices still get in ----
+        def login_from(address, key=auth, name=user, device=None):
+            return request(PORTS["todo"], "/api/login", {"username": name, "auth_key": key} | ({"device": device} if device else {}),
+                           address=address)
+        status, _, body = login_from("192.0.2.1", device=device)
+        assert status == 200 and json.loads(body)["device"] == device, body  # a known device keeps its token
+        status, _, body = login_from("192.0.2.2")
+        assert status == 200 and json.loads(body)["device"] not in (device, None), body  # a new one gets its own
+        for i in range(20):  # each address far below its own limit
+            assert login_from(f"192.0.2.{10 + i}", b64(32))[0] == 401, i
+        for i in range(20):
+            assert login_from(f"192.0.2.{50 + i}", b64(32), name="nobody-at-all")[0] == 401, i
+        status, _, body = login_from("192.0.2.100")
+        assert status == 429 and "new devices" in body, (status, body)  # even the right key, from a new device
+        status, _, body = login_from("192.0.2.101", name="nobody-at-all")
+        assert status == 429 and "new devices" in body, (status, body)  # the same for a name that doesn't exist
+        assert login_from("192.0.2.100", b64(32), device=device)[0] == 401  # a known device's guess isn't refused...
+        status, headers, _ = login_from("192.0.2.100", device=device)
+        assert status == 200, status  # ...and it logs in, from any address
+        cookie = session_of(headers)
+        assert login_from("192.0.2.100", device="0" * 64)[0] == 429  # a made-up token is no device
+        assert db("SELECT failures FROM login_failures WHERE address = '192.0.2.100'") == [(1,)]  # the refusals didn't count, the guess did
+        db("UPDATE account_failures SET since = since - 3600")
+        assert login_from("192.0.2.102")[0] == 200
+        assert db("SELECT COUNT(*) FROM devices WHERE token_hash = ?", device) == [(0,)]  # only a hash
+        step("20 wrong logins for an account from new devices, from any addresses, block new devices for an hour;"
+             " not the devices that logged into it, and unknown names alike")
+
+        # ---- Failed logins that no longer count don't pile up, even if nobody logs in ----
+        db("INSERT INTO login_failures (address, failures, since) VALUES ('198.51.100.200', 3, unixepoch() - 3601),"
+           " ('198.51.100.201', 3, unixepoch() - 60)")
+        db("INSERT INTO account_failures (username, failures, since) VALUES ('long-ago', 5, unixepoch() - 3601), ('lately', 5, unixepoch() - 60)")
+        # Through the notes' server, which hasn't seen a login yet: each server only cleans once a minute.
+        assert request(PORTS["notes"], "/api/login", {"username": "nobody-here", "auth_key": b64(32)}, address="198.51.100.202")[0] == 401
+        assert db("SELECT address FROM login_failures WHERE address LIKE '198.51.100.20_' ORDER BY 1") == [("198.51.100.201",), ("198.51.100.202",)]
+        assert db("SELECT username FROM account_failures WHERE username IN ('long-ago', 'lately')") == [("lately",)]
+        step("failed logins older than an hour are deleted by the next attempt, failed or not")
+
         # ---- Sessions are renewed by using them ----
         token_hash = hashlib.sha256(cookie.encode()).hexdigest()
 
@@ -205,7 +249,25 @@ with tempfile.TemporaryDirectory() as tmp:
         assert f"Max-Age={30 * DAY}" in set_cookie and "HttpOnly" in set_cookie, set_cookie
         set_days_left(-1)
         assert request(PORTS["todo"], "/api/me", cookie=cookie)[0] == 401 and days_left() < 0
-        step("using a session renews it for 30 days; an expired one stays expired")
+        # However much it's used: 90 days after logging in, it's over.
+        cookie = session_of(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": auth, "device": device})[1])
+        token_hash = hashlib.sha256(cookie.encode()).hexdigest()
+
+        def set_started(days_ago):
+            db("UPDATE sessions SET created_at = unixepoch() - ?, expires_at = unixepoch() + ? WHERE token_hash = ?",
+               days_ago * DAY, DAY, token_hash)
+        set_started(80)
+        assert request(PORTS["todo"], "/api/sync", {"cursor": 0}, cookie)[0] == 200
+        assert 9.9 < days_left() < 10.1, days_left()  # renewed up to the 90th day, not 30 days more
+        request(PORTS["todo"], "/api/sync", {"cursor": 0}, cookie)
+        assert 9.9 < days_left() < 10.1, days_left()
+        set_started(90)
+        assert request(PORTS["todo"], "/api/me", cookie=cookie)[0] == 401
+        assert db("SELECT created_at > unixepoch() - 60 FROM sessions WHERE token_hash = ?",
+                  hashlib.sha256(session_of(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": auth,
+                                                                                  "device": device})[1]).encode()).hexdigest()) == [(1,)]
+        assert db("SELECT COUNT(*) FROM sessions WHERE token_hash = ?", token_hash) == [(0,)]  # cleaned up at the next login
+        step("using a session renews it for 30 days, up to 90 days after logging in; an expired one stays expired")
 
         # ---- A forgotten password: the recovery key ----
         other = session_of(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": auth})[1])
@@ -218,6 +280,8 @@ with tempfile.TemporaryDirectory() as tmp:
             "wrapped_key": b64(60)})
         assert status == 200, status
         assert request(PORTS["todo"], "/api/me", cookie=other)[0] == 401  # logged out everywhere else
+        assert json.loads(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth, "device": device},
+                                  address="192.0.2.200")[2])["device"] != device  # no longer a known device
         assert request(PORTS["todo"], "/api/me", cookie=session_of(headers))[0] == 200
         assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": auth})[0] == 401
         assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth})[0] == 200
@@ -225,7 +289,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
         # ---- Changing the password, logged in ----
         here = session_of(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth})[1])
-        elsewhere = session_of(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth})[1])
+        _, headers, body = request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth})
+        elsewhere, other_phone = session_of(headers), json.loads(body)["device"]
         newer_auth, newer_salt, newer_key = b64(32), b64(16), b64(60)
         change = {"auth_key": new_auth, "salt": newer_salt, "kdf": KDF, "new_auth_key": newer_auth, "wrapped_key": newer_key}
         assert request(PORTS["todo"], "/api/password", change)[0] == 401  # not logged in
@@ -236,14 +301,126 @@ with tempfile.TemporaryDirectory() as tmp:
         assert request(PORTS["todo"], "/api/password", change | {"kdf": ""}, cookie=here)[0] == 400
         status, headers, body = request(PORTS["todo"], "/api/password", change, cookie=here)
         assert status == 200 and json.loads(body)["wrapped_key"] == newer_key, (status, body)
-        assert "Set-Cookie" not in headers  # the same session goes on
+        assert re.fullmatch(r"[0-9a-f]{64}", json.loads(body)["device"]), body  # this device's new token
+        assert "Set-Cookie" not in headers  # the same session goes on (an app that doesn't ask for a new one)
         status, _, body = request(PORTS["todo"], "/api/me", cookie=here)
         assert status == 200 and json.loads(body)["wrapped_key"] == newer_key, body
         assert request(PORTS["todo"], "/api/me", cookie=elsewhere)[0] == 401
         assert json.loads(request(PORTS["todo"], "/api/prelogin", {"username": user})[2])["salt"] == newer_salt
         assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": new_auth})[0] == 401
         assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": newer_auth})[0] == 200
-        step("a logged-in user changes the password with the current one; the other devices are logged out")
+        # The other phone was logged out, but is still a known device: while someone's wrong guesses
+        # keep new devices out, its owner logs in again with the new password.
+        db("UPDATE account_failures SET since = since - 3600")  # the wrong logins above
+        for i in range(20):
+            assert login_from(f"192.0.2.{110 + i}", b64(32))[0] == 401, i
+        assert login_from("192.0.2.140", newer_auth)[0] == 429
+        assert login_from("192.0.2.140", new_auth, device=other_phone)[0] == 401  # the token isn't the password
+        status, _, body = login_from("192.0.2.140", newer_auth, device=other_phone)
+        assert status == 200 and json.loads(body)["device"] == other_phone, (status, body)
+        db("UPDATE account_failures SET since = since - 3600")
+        step("a logged-in user changes the password with the current one; the other devices are logged out,"
+             " and log in again with the new one even while new devices are kept out")
+
+        # ---- A new password with a new data key (the app does it when /prelogin says "key_change") ----
+        assert json.loads(request(PORTS["todo"], "/api/prelogin", {"username": user})[2])["key_change"] is True
+        here = session_of(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": newer_auth})[1])
+        assert "old_keys" not in json.loads(request(PORTS["todo"], "/api/me", cookie=here)[2])  # none until then
+        old_recovery_auth = db("SELECT recovery_auth_hash FROM users WHERE username = ?", user)
+        rotated_auth, rotated_key, rotated_recovery_auth, rotated_recovery_key = b64(32), b64(60), b64(32), b64(60)
+        old_keys = "v1." + b64(76)  # the previous data key, encrypted by the app with the new one
+        rotate = {"auth_key": newer_auth, "salt": b64(16), "kdf": KDF, "new_auth_key": rotated_auth, "wrapped_key": rotated_key,
+                  "recovery_auth": rotated_recovery_auth, "recovery_wrapped_key": rotated_recovery_key, "old_keys": old_keys}
+        for missing in ("recovery_auth", "recovery_wrapped_key", "old_keys"):  # all three or none
+            partial = {k: v for k, v in rotate.items() if k != missing}
+            assert request(PORTS["todo"], "/api/password", partial, cookie=here)[0] == 400, missing
+        assert request(PORTS["todo"], "/api/password", rotate | {"old_keys": "plain text"}, cookie=here)[0] == 400
+        assert request(PORTS["todo"], "/api/password", rotate | {"old_keys": "v1." + "A" * 20000}, cookie=here)[0] == 400
+        assert request(PORTS["todo"], "/api/password", rotate | {"recovery_wrapped_key": b64(12)}, cookie=here)[0] == 400
+        assert db("SELECT recovery_auth_hash FROM users WHERE username = ?", user) == old_recovery_auth  # nothing changed
+        status, _, body = request(PORTS["todo"], "/api/password", rotate, cookie=here)
+        assert status == 200 and json.loads(body)["old_keys"] == old_keys and json.loads(body)["wrapped_key"] == rotated_key, body
+        assert json.loads(request(PORTS["calendar"], "/api/me", cookie=here)[2])["old_keys"] == old_keys
+        # The previous recovery key no longer opens anything; the new one opens the new data key.
+        assert request(PORTS["todo"], "/api/recover/start", {"username": user, "recovery_auth": recovery_auth})[0] == 401
+        status, _, body = request(PORTS["todo"], "/api/recover/start", {"username": user, "recovery_auth": rotated_recovery_auth})
+        assert status == 200 and json.loads(body)["recovery_wrapped_key"] == rotated_recovery_key, body
+        # Another device logging in meanwhile gets the previous keys too, to read what isn't encrypted again yet.
+        status, headers, body = request(PORTS["todo"], "/api/login", {"username": user, "auth_key": rotated_auth})
+        assert status == 200 and json.loads(body)["old_keys"] == old_keys, body
+        phone = session_of(headers)
+        # A note encrypted again keeps its date (and gets a new version, as any change).
+        status, _, body = request(PORTS["notes"], "/api/notes", {"id": str(uuid.uuid4()), "data": "v1." + b64(40)}, cookie=here)
+        note = json.loads(body)
+        time.sleep(0.01)
+        status, _, body = request(PORTS["notes"], f"/api/notes/{note['id']}", {"data": "v1." + b64(40), "version": 1, "same_note": True},
+                                  cookie=here, method="PUT")
+        assert status == 200 and json.loads(body)["updated_at"] == note["updated_at"] and json.loads(body)["version"] == 2, body
+        status, _, body = request(PORTS["notes"], f"/api/notes/{note['id']}", {"data": "v1." + b64(40), "version": 2},
+                                  cookie=here, method="PUT")
+        assert status == 200 and json.loads(body)["updated_at"] > note["updated_at"], body  # an edit: a new date
+        # Done: only with the keys the app had (another new password meanwhile would have replaced them).
+        assert json.loads(request(PORTS["todo"], "/api/keys/done", {"old_keys": "v1." + b64(76)}, cookie=phone)[2]) == {"done": False}
+        assert request(PORTS["todo"], "/api/keys/done", {"old_keys": old_keys})[0] == 401
+        assert json.loads(request(PORTS["todo"], "/api/keys/done", {"old_keys": old_keys}, cookie=phone)[2]) == {"done": True}
+        assert json.loads(request(PORTS["todo"], "/api/keys/done", {"old_keys": old_keys}, cookie=phone)[2]) == {"done": False}
+        assert "old_keys" not in json.loads(request(PORTS["todo"], "/api/me", cookie=here)[2])
+        assert "old_keys" not in json.loads(request(PORTS["todo"], "/api/login", {"username": user, "auth_key": rotated_auth})[2])
+        # An older app's new password: the data key and recovery key stay.
+        status, _, body = request(PORTS["todo"], "/api/password", change | {"auth_key": rotated_auth, "new_auth_key": newer_auth}, cookie=here)
+        assert status == 200 and "old_keys" not in json.loads(body), body
+        assert request(PORTS["todo"], "/api/recover/start", {"username": user, "recovery_auth": rotated_recovery_auth})[0] == 200
+        step("a new password with a new data key: a new recovery key, the old one stops working; the previous keys"
+             " stay for the devices until everything is encrypted again; a note encrypted again keeps its date")
+
+        # ---- A new password gives the device a new session, if it asks: a stolen copy of the old one stops working ----
+        final_auth = b64(32)
+        status, headers, body = request(PORTS["todo"], "/api/password",
+                                        change | {"auth_key": newer_auth, "new_auth_key": final_auth, "new_session": True}, cookie=here)
+        renewed = session_of(headers)
+        assert status == 200 and re.fullmatch(r"[0-9a-f]{64}", renewed) and renewed != here, (status, headers.get("Set-Cookie"))
+        assert request(PORTS["calendar"], "/api/me", cookie=renewed)[0] == 200
+        here_hash = hashlib.sha256(here.encode()).hexdigest()
+
+        def seconds_left():
+            return db("SELECT expires_at - unixepoch() FROM sessions WHERE token_hash = ?", here_hash)[0][0]
+        # The previous one: one more minute, for the requests already on their way; using it doesn't renew it.
+        assert request(PORTS["todo"], "/api/sync", {"cursor": 0}, here)[0] == 200 and 0 < seconds_left() <= 60, seconds_left()
+        db("UPDATE sessions SET created_at = created_at - 61, expires_at = expires_at - 61 WHERE token_hash = ?", here_hash)
+        assert request(PORTS["todo"], "/api/me", cookie=here)[0] == 401
+        assert request(PORTS["todo"], "/api/me", cookie=renewed)[0] == 200
+        status, _, body = request(PORTS["todo"], "/api/sync", {"cursor": 0}, renewed)
+        assert status == 200 and db("SELECT (expires_at - unixepoch()) / 86400.0 > 29.9 FROM sessions WHERE token_hash = ?",
+                                    hashlib.sha256(renewed.encode()).hexdigest()) == [(1,)], body
+        step("a new password gives the device that asks a new session; the previous one ends a minute later")
+
+        # ---- The calendar: a device syncing while others write misses nothing ----
+        def cal_sync(cursor, changes=()):
+            status, _, body = request(PORTS["calendar"], "/api/sync", {"cursor": cursor, "changes": list(changes)}, member_cookie)
+            assert status == 200, (status, body)
+            return json.loads(body)
+        written, stop = [], threading.Event()
+
+        def other_device():
+            while not stop.is_set():
+                event = {"id": str(uuid.uuid4()), "data": "v1." + b64(40), "all_day": True, "start": "2027-01-04",
+                         "end": "2027-01-05", "updated_at": 1}
+                cal_sync(0, [event])
+                written.append(event["id"])
+        others = [threading.Thread(target=other_device) for _ in range(3)]
+        for thread in others:
+            thread.start()
+        cursor, seen, until = 0, set(), time.time() + 4
+        while time.time() < until:
+            reply = cal_sync(cursor)
+            cursor, seen = reply["cursor"], seen | {e["id"] for e in reply["events"]}
+        stop.set()
+        for thread in others:
+            thread.join()
+        seen |= {e["id"] for e in cal_sync(cursor)["events"]}
+        missed = [i for i in written if i not in seen]
+        assert written and not missed, f"{len(missed)} of {len(written)} events missed"
+        step(f"calendar: a device syncing while others write gets every event ({len(written)} written)")
     finally:
         for server in servers:
             server.terminate()

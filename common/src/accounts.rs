@@ -19,9 +19,16 @@
 //! guessing is expensive even on graphics cards).
 //! Failed logins are limited per address (`MAX_FAILED_LOGINS`), on top of
 //! nginx's rate limit: an address that guesses wrong too often is refused for
-//! a while. Never per account: anyone could then lock a person out.
+//! a while. Per account too (`MAX_ACCOUNT_FAILURES`), against guessing from
+//! many addresses, but only for unknown devices: a device that has logged into
+//! the account has a token (`devices`) that lets it in whatever happens, so
+//! nobody can lock the owner out of their own phones. A new password keeps the
+//! tokens (the other phones log in again with it); the recovery key forgets them.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicI64, Ordering},
+};
 
 use argon2::{
     Argon2,
@@ -42,6 +49,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{SqlitePool, migrate::Migrator};
 
 use crate::{
+    check_encrypted,
     error::AppError,
     server::{BoxError, env_or, open_sqlite, run_migrations},
 };
@@ -53,6 +61,13 @@ const SESSION_SECONDS: i64 = SESSION_DAYS * 24 * 3600;
 /// Using a session extends it, but at most once a day (to avoid a database
 /// write on every request).
 const SESSION_RENEW_AFTER: i64 = 24 * 3600;
+/// However much it's used, a session ends this long after logging in: a stolen
+/// session token doesn't last for ever.
+const SESSION_MAX_DAYS: i64 = 90;
+const SESSION_MAX_SECONDS: i64 = SESSION_MAX_DAYS * 24 * 3600;
+/// After a new password gave the device a new session (`ChangePassword::new_session`),
+/// the previous one still works this long, for the requests already on their way.
+const OLD_SESSION_SECONDS: i64 = 60;
 
 // Sizes (bytes) of the values the app sends, all base64url-encoded.
 const SALT_LEN: usize = 16;
@@ -72,6 +87,15 @@ pub const KDF: &str = "argon2id-65536-3-1";
 /// password) until the window has passed. Other addresses aren't concerned.
 const MAX_FAILED_LOGINS: i64 = 10;
 const FAILED_LOGIN_WINDOW: i64 = 3600;
+/// After this many failed logins for one account within `FAILED_LOGIN_WINDOW`
+/// seconds, from devices that never logged into it (whatever their address),
+/// those are refused until the window has passed. The account's known devices,
+/// and its recovery key, still work.
+const MAX_ACCOUNT_FAILURES: i64 = 20;
+/// A device's token is forgotten after this long without a login.
+const DEVICE_DAYS: i64 = 365;
+/// Failed logins that no longer count are deleted at most this often (seconds).
+const FORGET_FAILURES_EVERY: i64 = 60;
 
 /// Argon2 on the server takes ~20 MiB and some CPU each time: at most this
 /// many at once per app, so a flood of logins can't exhaust the machine.
@@ -178,6 +202,7 @@ where
         .route("/recover/finish", post(recover_finish))
         .route("/invitations", post(invite))
         .route("/password", post(change_password))
+        .route("/keys/done", post(keys_done))
 }
 
 /// Returned after login and by `/me`: everything a device needs to unlock the
@@ -191,6 +216,21 @@ struct Me {
     wrapped_key: String,
     /// May invite people. Older apps ignore it.
     admin: bool,
+    /// After a login (or a new account, a new password): this device's token
+    /// for the account, which the app keeps and sends with its next logins
+    /// (see `MAX_ACCOUNT_FAILURES`). Older apps ignore it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device: Option<String>,
+    /// While the app re-encrypts the data after a new data key: the previous
+    /// keys, encrypted with the current one (see `ChangePassword`). Older apps
+    /// ignore it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    old_keys: Option<String>,
+}
+
+/// The previous data keys, as `Me` gives them: none if empty.
+fn old_keys(stored: String) -> Option<String> {
+    Some(stored).filter(|k| !k.is_empty())
 }
 
 /// A logged-in user. Use it as a handler argument to require authentication:
@@ -212,17 +252,21 @@ where
         let jar = CookieJar::from_headers(&parts.headers);
         let token = jar.get(&accounts.0.cookie_name).ok_or(AppError::Unauthorized)?;
         let token_hash = hash_token(token.value());
-        let row: Option<(i64, String, i64)> = sqlx::query_as(
-            "SELECT u.id, u.username, s.expires_at - unixepoch() FROM sessions s JOIN users u ON u.id = s.user_id
-             WHERE s.token_hash = ? AND s.expires_at > unixepoch()",
+        let row: Option<(i64, String, i64, i64)> = sqlx::query_as(
+            "SELECT u.id, u.username, s.expires_at - unixepoch(), s.created_at + ?2 - unixepoch()
+             FROM sessions s JOIN users u ON u.id = s.user_id
+             WHERE s.token_hash = ?1 AND s.expires_at > unixepoch() AND s.created_at + ?2 > unixepoch()",
         )
         .bind(&token_hash)
+        .bind(SESSION_MAX_SECONDS)
         .fetch_optional(&accounts.0.db)
         .await?;
-        let (id, username, seconds_left) = row.ok_or(AppError::Unauthorized)?;
-        if seconds_left < SESSION_SECONDS - SESSION_RENEW_AFTER {
-            sqlx::query("UPDATE sessions SET expires_at = unixepoch() + ? WHERE token_hash = ?")
+        let (id, username, seconds_left, max_left) = row.ok_or(AppError::Unauthorized)?;
+        // Renewed for SESSION_DAYS, but never past SESSION_MAX_DAYS after logging in.
+        if SESSION_SECONDS.min(max_left) - seconds_left > SESSION_RENEW_AFTER {
+            sqlx::query("UPDATE sessions SET expires_at = MIN(unixepoch() + ?, created_at + ?) WHERE token_hash = ?")
                 .bind(SESSION_SECONDS)
+                .bind(SESSION_MAX_SECONDS)
                 .bind(&token_hash)
                 .execute(&accounts.0.db)
                 .await?;
@@ -273,7 +317,8 @@ async fn prelogin(
             .fetch_optional(&accounts.0.db)
             .await?;
     let (salt, kdf) = row.unwrap_or_else(|| (accounts.fake_salt(&req.username), KDF.to_string()));
-    Ok(Json(serde_json::json!({ "salt": salt, "kdf": kdf })))
+    // "key_change": `/password` takes a new data key (the app checks before sending one).
+    Ok(Json(serde_json::json!({ "salt": salt, "kdf": kdf, "key_change": true })))
 }
 
 #[derive(Deserialize)]
@@ -305,6 +350,13 @@ async fn register(
     check_b64("wrapped_key", &req.wrapped_key, WRAPPED_KEY_LEN)?;
     check_b64("recovery_auth", &req.recovery_auth, AUTH_KEY_LEN)?;
     check_b64("recovery_wrapped_key", &req.recovery_wrapped_key, WRAPPED_KEY_LEN)?;
+    // The invitation first: without one, nobody learns whether a name is
+    // taken (which /prelogin hides), nor makes the server compute Argon2.
+    let code = req.invitation.as_deref().map(normalize_code).unwrap_or_default();
+    let (accounts_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users").fetch_one(&accounts.0.db).await?;
+    if accounts_count > 0 {
+        check_invitation(&accounts, &code).await?;
+    }
 
     let auth_hash = hash_secret(req.auth_key).await?;
     let recovery_auth_hash = hash_secret(req.recovery_auth).await?;
@@ -337,10 +389,8 @@ async fn register(
         sqlx::query("UPDATE users SET is_admin = 1 WHERE id = ?").bind(id).execute(&mut *tx).await?;
         tracing::info!("first account {id}: administrator");
     } else {
-        let code = req.invitation.as_deref().map(normalize_code).unwrap_or_default();
-        if code.is_empty() {
-            return Err(AppError::Forbidden("an invitation is needed to create an account".into()));
-        }
+        // Checked above, but it may have been used meanwhile: this is what counts.
+        check_invitation_given(&code)?;
         let used = sqlx::query(
             "UPDATE invitations SET used_by = ? WHERE code_hash = ? AND used_by IS NULL AND expires_at > unixepoch()",
         )
@@ -349,13 +399,36 @@ async fn register(
         .execute(&mut *tx)
         .await?;
         if used.rows_affected() != 1 {
-            return Err(AppError::Forbidden("this invitation is not valid: wrong, already used or expired".into()));
+            return Err(invalid_invitation());
         }
     }
     tx.commit().await?;
 
     let jar = start_session(&accounts, jar, id).await?;
-    Ok((jar, Json(Me { id, username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key, admin })))
+    let device = remember_device(&accounts, id, None).await?;
+    Ok((jar, Json(Me { id, username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key, admin, device: Some(device), old_keys: None })))
+}
+
+fn check_invitation_given(code: &str) -> Result<(), AppError> {
+    if code.is_empty() {
+        return Err(AppError::Forbidden("an invitation is needed to create an account".into()));
+    }
+    Ok(())
+}
+
+fn invalid_invitation() -> AppError {
+    AppError::Forbidden("this invitation is not valid: wrong, already used or expired".into())
+}
+
+/// `code` (normalized) is an invitation that can still be used.
+async fn check_invitation(accounts: &Accounts, code: &str) -> Result<(), AppError> {
+    check_invitation_given(code)?;
+    let found: Option<(i64,)> =
+        sqlx::query_as("SELECT 1 FROM invitations WHERE code_hash = ? AND used_by IS NULL AND expires_at > unixepoch()")
+            .bind(hash_token(code))
+            .fetch_optional(&accounts.0.db)
+            .await?;
+    found.map(|_| ()).ok_or_else(invalid_invitation)
 }
 
 /// An invitation, for an administrator: a one-time code, valid
@@ -404,6 +477,10 @@ fn normalize_code(code: &str) -> String {
 struct Login {
     username: String,
     auth_key: String,
+    /// The token this device got when it last logged into this account, if
+    /// any (`Me::device`). Older apps don't send it.
+    #[serde(default)]
+    device: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -417,11 +494,12 @@ struct UserRow {
     wrapped_key: String,
     recovery_auth_hash: String,
     recovery_wrapped_key: String,
+    old_keys: String,
 }
 
 async fn find_user(accounts: &Accounts, username: &str) -> Result<Option<UserRow>, AppError> {
     Ok(sqlx::query_as(
-        "SELECT id, is_admin, username, auth_hash, salt, kdf, wrapped_key, recovery_auth_hash, recovery_wrapped_key
+        "SELECT id, is_admin, username, auth_hash, salt, kdf, wrapped_key, recovery_auth_hash, recovery_wrapped_key, old_keys
          FROM users WHERE username = ? AND salt != ''",
     )
     .bind(username.trim())
@@ -443,54 +521,183 @@ async fn login(
     jar: CookieJar,
     Json(req): Json<Login>,
 ) -> Result<(CookieJar, Json<Me>), AppError> {
-    count_login_attempt(&accounts, &address).await?;
+    count_attempt(&accounts, Tries::Address, &address.0).await?;
     let user = find_user(&accounts, &req.username).await?;
+    let known_device = match (&user, &req.device) {
+        (Some(user), Some(token)) => is_known_device(&accounts, user.id, token).await?,
+        _ => false,
+    };
+    // Names that don't exist are counted too: the answer mustn't tell them apart.
+    let name = hash_token(&req.username.trim().to_lowercase());
+    if !known_device && let Err(e) = count_attempt(&accounts, Tries::Account, &name).await {
+        // Nothing was tried: this address doesn't lose a try for it.
+        attempt_succeeded(&accounts, Tries::Address, &address.0).await?;
+        return Err(e);
+    }
     if !verify(&accounts, req.auth_key, user.as_ref().map(|u| u.auth_hash.as_str())).await? {
         return Err(AppError::InvalidCredentials);
     }
     let user = user.expect("verified");
-    login_succeeded(&accounts, &address).await?;
-    sqlx::query("DELETE FROM sessions WHERE expires_at <= unixepoch()")
+    attempt_succeeded(&accounts, Tries::Address, &address.0).await?;
+    if !known_device {
+        attempt_succeeded(&accounts, Tries::Account, &name).await?;
+    }
+    sqlx::query("DELETE FROM sessions WHERE expires_at <= unixepoch() OR created_at <= unixepoch() - ?")
+        .bind(SESSION_MAX_SECONDS)
         .execute(&accounts.0.db)
         .await?;
     let jar = start_session(&accounts, jar, user.id).await?;
-    let me = Me { id: user.id, username: user.username, salt: user.salt, kdf: user.kdf, wrapped_key: user.wrapped_key, admin: user.is_admin };
+    let device = remember_device(&accounts, user.id, req.device.as_deref().filter(|_| known_device)).await?;
+    let me = Me {
+        id: user.id,
+        username: user.username,
+        salt: user.salt,
+        kdf: user.kdf,
+        wrapped_key: user.wrapped_key,
+        admin: user.is_admin,
+        device: Some(device),
+        old_keys: old_keys(user.old_keys),
+    };
     Ok((jar, Json(me)))
 }
 
-/// Count an attempt from `address` before checking it (so parallel guesses
-/// are counted too), and refuse if it has had too many failures recently.
-async fn count_login_attempt(accounts: &Accounts, address: &ClientAddress) -> Result<(), AppError> {
-    let (attempts,): (i64,) = sqlx::query_as(
-        "INSERT INTO login_failures (address, failures, since) VALUES (?1, 1, unixepoch())
-         ON CONFLICT (address) DO UPDATE SET
-           failures = CASE WHEN since <= unixepoch() - ?2 THEN 1 ELSE failures + 1 END,
-           since = CASE WHEN since <= unixepoch() - ?2 THEN unixepoch() ELSE since END
-         RETURNING failures",
-    )
-    .bind(&address.0)
-    .bind(FAILED_LOGIN_WINDOW)
-    .fetch_one(&accounts.0.db)
-    .await?;
-    if attempts > MAX_FAILED_LOGINS {
-        tracing::warn!("login refused for {}: too many failed attempts", address.0);
-        return Err(AppError::TooManyFailures);
+/// What failed logins are counted by.
+#[derive(Clone, Copy)]
+enum Tries {
+    /// The address (`ClientAddress`): `MAX_FAILED_LOGINS`.
+    Address,
+    /// The account, by a hash of its name as typed (lowercase), for devices
+    /// that never logged into it: `MAX_ACCOUNT_FAILURES`.
+    Account,
+}
+
+// One set of queries per table, fixed at compile time as sqlx wants.
+macro_rules! tries_sql {
+    ($table:literal, $column:literal) => {
+        TriesSql {
+            count: concat!(
+                "INSERT INTO ", $table, " (", $column, ", failures, since) VALUES (?1, 1, unixepoch())
+                 ON CONFLICT (", $column, ") DO UPDATE SET
+                   failures = CASE WHEN since <= unixepoch() - ?2 THEN 1 ELSE failures + 1 END,
+                   since = CASE WHEN since <= unixepoch() - ?2 THEN unixepoch() ELSE since END
+                 RETURNING failures"
+            ),
+            succeeded: concat!("UPDATE ", $table, " SET failures = failures - 1 WHERE ", $column, " = ? AND failures > 0"),
+            forget_one: concat!("DELETE FROM ", $table, " WHERE ", $column, " = ? AND failures = 0"),
+            forget: concat!("DELETE FROM ", $table, " WHERE failures = 0 OR since <= unixepoch() - ?"),
+        }
+    };
+}
+
+struct TriesSql {
+    count: &'static str,
+    succeeded: &'static str,
+    forget_one: &'static str,
+    forget: &'static str,
+}
+
+impl Tries {
+    fn sql(self) -> TriesSql {
+        match self {
+            Tries::Address => tries_sql!("login_failures", "address"),
+            Tries::Account => tries_sql!("account_failures", "username"),
+        }
+    }
+
+    /// The most failures allowed in `FAILED_LOGIN_WINDOW`, and the answer after that.
+    fn limit(self) -> (i64, AppError) {
+        match self {
+            Tries::Address => (MAX_FAILED_LOGINS, AppError::TooManyFailures),
+            Tries::Account => (MAX_ACCOUNT_FAILURES, AppError::AccountProtected),
+        }
+    }
+}
+
+/// Count an attempt before checking it (so parallel guesses are counted too),
+/// and refuse if there have been too many failures recently.
+async fn count_attempt(accounts: &Accounts, tries: Tries, key: &str) -> Result<(), AppError> {
+    let (attempts,): (i64,) = sqlx::query_as(tries.sql().count)
+        .bind(key)
+        .bind(FAILED_LOGIN_WINDOW)
+        .fetch_one(&accounts.0.db)
+        .await?;
+    forget_old_failures(&accounts.0.db).await?;
+    let (max, error) = tries.limit();
+    if attempts > max {
+        match tries {
+            Tries::Address => tracing::warn!("login refused for {key}: too many failed attempts"),
+            Tries::Account => tracing::warn!("login refused for an account from unknown devices: too many failed attempts"),
+        }
+        return Err(error);
     }
     Ok(())
 }
 
 /// The attempt counted wasn't a failure. Doesn't forget the earlier ones:
 /// logging into one's own account mustn't allow more guesses at another.
-async fn login_succeeded(accounts: &Accounts, address: &ClientAddress) -> Result<(), AppError> {
-    sqlx::query("UPDATE login_failures SET failures = failures - 1 WHERE address = ? AND failures > 0")
-        .bind(&address.0)
-        .execute(&accounts.0.db)
-        .await?;
-    sqlx::query("DELETE FROM login_failures WHERE failures = 0 OR since <= unixepoch() - ?")
-        .bind(FAILED_LOGIN_WINDOW)
-        .execute(&accounts.0.db)
-        .await?;
+async fn attempt_succeeded(accounts: &Accounts, tries: Tries, key: &str) -> Result<(), AppError> {
+    let sql = tries.sql();
+    sqlx::query(sql.succeeded).bind(key).execute(&accounts.0.db).await?;
+    sqlx::query(sql.forget_one).bind(key).execute(&accounts.0.db).await?;
     Ok(())
+}
+
+/// Deletes the failed logins that no longer count (older than
+/// `FAILED_LOGIN_WINDOW`), of every address and account. Called with each
+/// attempt, failed ones too: a flood of wrong logins from many addresses, or
+/// for many names, can't fill the database while nobody logs in. It reads both
+/// tables whole, so it only does so every `FORGET_FAILURES_EVERY` seconds.
+async fn forget_old_failures(db: &SqlitePool) -> Result<(), AppError> {
+    static LAST: AtomicI64 = AtomicI64::new(0);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let last = LAST.load(Ordering::Relaxed);
+    if now - last < FORGET_FAILURES_EVERY || LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        return Ok(()); // done lately, or being done by another request
+    }
+    forget_failures_before_window(db).await
+}
+
+async fn forget_failures_before_window(db: &SqlitePool) -> Result<(), AppError> {
+    for tries in [Tries::Address, Tries::Account] {
+        sqlx::query(tries.sql().forget).bind(FAILED_LOGIN_WINDOW).execute(db).await?;
+    }
+    Ok(())
+}
+
+/// `token` is a device that logged into `user_id`'s account (`Me::device`).
+async fn is_known_device(accounts: &Accounts, user_id: i64, token: &str) -> Result<bool, AppError> {
+    let found: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM devices WHERE token_hash = ? AND user_id = ?")
+        .bind(hash_token(token))
+        .bind(user_id)
+        .fetch_optional(&accounts.0.db)
+        .await?;
+    Ok(found.is_some())
+}
+
+/// After a login: this device's token for the account, `known` (already
+/// checked) or a new one. Tokens unused for `DEVICE_DAYS` are forgotten.
+async fn remember_device(accounts: &Accounts, user_id: i64, known: Option<&str>) -> Result<String, AppError> {
+    let token = match known {
+        Some(token) => token.to_string(),
+        None => {
+            let mut bytes = [0u8; 32];
+            rand::fill(&mut bytes);
+            hex::encode(bytes)
+        }
+    };
+    sqlx::query(
+        "INSERT INTO devices (token_hash, user_id, last_used) VALUES (?, ?, unixepoch())
+         ON CONFLICT (token_hash) DO UPDATE SET last_used = unixepoch()",
+    )
+    .bind(hash_token(&token))
+    .bind(user_id)
+    .execute(&accounts.0.db)
+    .await?;
+    sqlx::query("DELETE FROM devices WHERE last_used <= unixepoch() - ?")
+        .bind(DEVICE_DAYS * 24 * 3600)
+        .execute(&accounts.0.db)
+        .await?;
+    Ok(token)
 }
 
 async fn logout(State(accounts): State<Accounts>, jar: CookieJar) -> Result<CookieJar, AppError> {
@@ -513,14 +720,14 @@ async fn me(
     jar: CookieJar,
     user: AuthUser,
 ) -> Result<(CookieJar, Json<Me>), AppError> {
-    let (salt, kdf, wrapped_key, admin): (String, String, String, bool) =
-        sqlx::query_as("SELECT salt, kdf, wrapped_key, is_admin FROM users WHERE id = ?")
+    let (salt, kdf, wrapped_key, admin, old): (String, String, String, bool, String) =
+        sqlx::query_as("SELECT salt, kdf, wrapped_key, is_admin, old_keys FROM users WHERE id = ?")
             .bind(user.id)
             .fetch_one(&accounts.0.db)
             .await?;
     let token = jar.get(&accounts.0.cookie_name).ok_or(AppError::Unauthorized)?.value().to_string();
     let jar = jar.add(accounts.lasting_session_cookie(token));
-    Ok((jar, Json(Me { id: user.id, username: user.username, salt, kdf, wrapped_key, admin })))
+    Ok((jar, Json(Me { id: user.id, username: user.username, salt, kdf, wrapped_key, admin, device: None, old_keys: old_keys(old) })))
 }
 
 #[derive(Deserialize)]
@@ -581,10 +788,23 @@ async fn recover_finish(
         .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(user.id).execute(&mut *tx).await?;
+    // Known devices too (a lost phone may be why): only this one is, from now.
+    sqlx::query("DELETE FROM devices WHERE user_id = ?").bind(user.id).execute(&mut *tx).await?;
     tx.commit().await?;
 
     let jar = start_session(&accounts, jar, user.id).await?;
-    let me = Me { id: user.id, username: user.username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key, admin: user.is_admin };
+    let device = remember_device(&accounts, user.id, None).await?;
+    let me = Me {
+        id: user.id,
+        username: user.username,
+        salt: req.salt,
+        kdf: KDF.into(),
+        wrapped_key: req.wrapped_key,
+        admin: user.is_admin,
+        device: Some(device),
+        // The same data key: the previous ones are still encrypted with it.
+        old_keys: old_keys(user.old_keys),
+    };
     Ok((jar, Json(me)))
 }
 
@@ -597,11 +817,37 @@ struct ChangePassword {
     kdf: String,
     new_auth_key: String,
     wrapped_key: String,
+    /// With a new data key (apps that saw `key_change` in `/prelogin`): the
+    /// new recovery key's login key and the new data key locked by it, and the
+    /// previous data keys encrypted with the new one, which the app needs
+    /// until it has encrypted everything again (`/keys/done`). All three or none.
+    #[serde(default)]
+    recovery_auth: Option<String>,
+    #[serde(default)]
+    recovery_wrapped_key: Option<String>,
+    #[serde(default)]
+    old_keys: Option<String>,
+    /// The device takes a new session, from the answer's cookie: a copy of
+    /// its session token, stolen before, stops working (after
+    /// `OLD_SESSION_SECONDS`). Older apps don't ask and keep their session.
+    #[serde(default)]
+    new_session: bool,
 }
 
+/// Enough for a few hundred previous keys: a new password each time the
+/// previous one hadn't finished.
+const MAX_OLD_KEYS_LEN: usize = 16_384;
+
 /// A new password, for a logged-in user who knows the current one: new salt,
-/// login key, and the same data key locked by the new password (the app does
-/// that). This session stays; the other devices are logged out. A wrong
+/// login key, and the data key locked by the new password (the app does
+/// that). Usually a new data key, and so a new recovery key: whoever had the
+/// previous ones (or the password) can no longer read what is written from
+/// now on, nor log in with the old recovery key. Older apps keep the same
+/// data key and recovery key. This device stays logged in (with a new session
+/// if it asks: `new_session`); the others are logged out. They stay known
+/// devices: their owner logs in again with the new password even while
+/// someone else's wrong guesses keep new devices out (`MAX_ACCOUNT_FAILURES`);
+/// whoever has a lost phone's token still needs the new password. A wrong
 /// password counts as a failed login from this address.
 async fn change_password(
     State(accounts): State<Accounts>,
@@ -609,25 +855,40 @@ async fn change_password(
     jar: CookieJar,
     user: AuthUser,
     Json(req): Json<ChangePassword>,
-) -> Result<Json<Me>, AppError> {
+) -> Result<(CookieJar, Json<Me>), AppError> {
     check_kdf(&req.kdf)?;
     check_b64("auth_key", &req.auth_key, AUTH_KEY_LEN)?;
     check_b64("salt", &req.salt, SALT_LEN)?;
     check_b64("new_auth_key", &req.new_auth_key, AUTH_KEY_LEN)?;
     check_b64("wrapped_key", &req.wrapped_key, WRAPPED_KEY_LEN)?;
-    let (auth_hash, admin): (String, bool) = sqlx::query_as("SELECT auth_hash, is_admin FROM users WHERE id = ?")
+    let new_key = match (&req.recovery_auth, &req.recovery_wrapped_key, &req.old_keys) {
+        (Some(recovery_auth), Some(recovery_wrapped_key), Some(old_keys)) => {
+            check_b64("recovery_auth", recovery_auth, AUTH_KEY_LEN)?;
+            check_b64("recovery_wrapped_key", recovery_wrapped_key, WRAPPED_KEY_LEN)?;
+            check_encrypted("old_keys", old_keys, MAX_OLD_KEYS_LEN)?;
+            true
+        }
+        (None, None, None) => false,
+        _ => return Err(AppError::BadRequest("a new data key needs recovery_auth, recovery_wrapped_key and old_keys".into())),
+    };
+    let (auth_hash, admin, stored_old_keys): (String, bool, String) =
+        sqlx::query_as("SELECT auth_hash, is_admin, old_keys FROM users WHERE id = ?")
         .bind(user.id)
         .fetch_one(&accounts.0.db)
         .await?;
-    count_login_attempt(&accounts, &address).await?;
+    count_attempt(&accounts, Tries::Address, &address.0).await?;
     if !verify_secret(req.auth_key, auth_hash).await? {
         // Not 401: the session is still good, only the password is wrong.
         return Err(AppError::Forbidden("the current password is wrong".into()));
     }
-    login_succeeded(&accounts, &address).await?;
+    attempt_succeeded(&accounts, Tries::Address, &address.0).await?;
     let token = jar.get(&accounts.0.cookie_name).ok_or(AppError::Unauthorized)?.value().to_string();
 
     let new_hash = hash_secret(req.new_auth_key).await?;
+    let recovery_hash = match &req.recovery_auth {
+        Some(recovery_auth) => Some(hash_secret(recovery_auth.clone()).await?),
+        None => None,
+    };
     let mut tx = accounts.0.db.begin().await?;
     sqlx::query("UPDATE users SET auth_hash = ?, salt = ?, kdf = ?, wrapped_key = ? WHERE id = ?")
         .bind(&new_hash)
@@ -637,31 +898,96 @@ async fn change_password(
         .bind(user.id)
         .execute(&mut *tx)
         .await?;
+    if new_key {
+        sqlx::query("UPDATE users SET recovery_auth_hash = ?, recovery_wrapped_key = ?, old_keys = ? WHERE id = ?")
+            .bind(&recovery_hash)
+            .bind(&req.recovery_wrapped_key)
+            .bind(&req.old_keys)
+            .bind(user.id)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?")
         .bind(user.id)
         .bind(hash_token(&token))
         .execute(&mut *tx)
         .await?;
+    let jar = if req.new_session {
+        // The previous one ends by itself: as if it had started almost SESSION_MAX_DAYS ago.
+        sqlx::query("UPDATE sessions SET created_at = unixepoch() + ?1 - ?2, expires_at = unixepoch() + ?1 WHERE token_hash = ?3")
+            .bind(OLD_SESSION_SECONDS)
+            .bind(SESSION_MAX_SECONDS)
+            .bind(hash_token(&token))
+            .execute(&mut *tx)
+            .await?;
+        let new_token = new_session(&mut *tx, user.id).await?;
+        jar.add(accounts.lasting_session_cookie(new_token))
+    } else {
+        jar
+    };
     tx.commit().await?;
-    tracing::info!("user {} changed their password", user.id);
-    Ok(Json(Me { id: user.id, username: user.username, salt: req.salt, kdf: KDF.into(), wrapped_key: req.wrapped_key, admin }))
+    tracing::info!("user {} changed their password{}", user.id, if new_key { " and data key" } else { "" });
+    let device = remember_device(&accounts, user.id, None).await?;
+    Ok((jar, Json(Me {
+        id: user.id,
+        username: user.username,
+        salt: req.salt,
+        kdf: KDF.into(),
+        wrapped_key: req.wrapped_key,
+        admin,
+        device: Some(device),
+        old_keys: old_keys(if new_key { req.old_keys.unwrap_or_default() } else { stored_old_keys }),
+    })))
+}
+
+#[derive(Deserialize)]
+struct KeysDone {
+    /// The previous keys as the app got them: if another password change
+    /// replaced them meanwhile, they stay.
+    old_keys: String,
+}
+
+/// After a new data key: the app has encrypted everything again with it, the
+/// previous keys are no longer needed. `{"done": false}` if they changed meanwhile.
+async fn keys_done(
+    State(accounts): State<Accounts>,
+    user: AuthUser,
+    Json(req): Json<KeysDone>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let done = !req.old_keys.is_empty()
+        && sqlx::query("UPDATE users SET old_keys = '' WHERE id = ? AND old_keys = ?")
+            .bind(user.id)
+            .bind(&req.old_keys)
+            .execute(&accounts.0.db)
+            .await?
+            .rows_affected()
+            > 0;
+    if done {
+        tracing::info!("user {} no longer needs their previous data keys", user.id);
+    }
+    Ok(Json(serde_json::json!({ "done": done })))
 }
 
 // ---- Helpers ----
 
 async fn start_session(accounts: &Accounts, jar: CookieJar, user_id: i64) -> Result<CookieJar, AppError> {
+    let token = new_session(&accounts.0.db, user_id).await?;
+    Ok(jar.add(accounts.lasting_session_cookie(token)))
+}
+
+/// A new session for `user_id`: its token, for the cookie.
+async fn new_session<'e>(db: impl sqlx::Executor<'e, Database = sqlx::Sqlite>, user_id: i64) -> Result<String, AppError> {
     let mut bytes = [0u8; 32];
     rand::fill(&mut bytes);
     let token = hex::encode(bytes);
 
-    sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, unixepoch() + ?)")
+    sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, unixepoch() + ?, unixepoch())")
         .bind(hash_token(&token))
         .bind(user_id)
         .bind(SESSION_SECONDS)
-        .execute(&accounts.0.db)
+        .execute(db)
         .await?;
-
-    Ok(jar.add(accounts.lasting_session_cookie(token)))
+    Ok(token)
 }
 
 fn hash_token(token: &str) -> String {

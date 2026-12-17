@@ -11,8 +11,8 @@ release on GitHub.
   which an administrator gets from the menu ("Invite someone"). Creating an
   account shows its recovery key once: with it, "Forgot
   your password?" sets a new password and the data stays readable (nobody else
-  can reset it). "Change the password", in the menu, needs the current one and
-  logs out the other devices. New passwords are typed twice, must be 16+ characters and hard
+  can reset it). "Change the password", in the menu, needs the current one, gives the
+  data a new key and shows a new recovery key, and logs out the other devices. New passwords are typed twice, must be 16+ characters and hard
   to guess (zxcvbn).
 - **Languages:** English and French, as the phone (or Android's per-app
   language setting) says; any other language gets English. The whole screen
@@ -38,7 +38,9 @@ release on GitHub.
   through Google or Mozilla. A reminder added on another device less than half
   an hour before it's due may come late, after the next background sync.
 - **On the phone:** the session and the data key are encrypted with a key from
-  the Android Keystore. The todos, events and notes themselves are stored
+  the Android Keystore. The server's token for this phone in each account it
+  logged into stays after logging out, so that it can still log in while
+  someone else guesses passwords (`SessionStore.device`). The todos, events and notes themselves are stored
   decrypted, in the app's private storage (protected by Android's own storage encryption). The app is
   left out of Android backups. Logging out deletes all of it.
 
@@ -70,6 +72,30 @@ passes the tests makes a new version, numbered by itself, see
 [deploy/dev/README.md](../deploy/dev/README.md). To build it by hand:
 `./gradlew assembleDev -PdevBuild=1` (not signed; GitHub signs the published
 ones with the dev key).
+
+### What the build downloads
+
+The build only accepts the Gradle and the libraries it was written with: a
+download server that was taken over can't put something else in the app.
+
+- `gradle/wrapper/gradle-wrapper.properties` has the sha256 of the Gradle
+  download (`distributionSha256Sum`). For another version of Gradle, take the
+  new one from https://gradle.org/release-checksums/.
+- `gradle/verification-metadata.xml` has the sha256 of every library and
+  build plugin, as downloaded on Linux (what cloud sessions and GitHub use).
+  A file that isn't listed, or that differs, stops the build with "Dependency
+  verification failed".
+
+After changing a version in `gradle/libs.versions.toml`, list the new files
+(the old ones stay, harmless), and look at the diff before committing: only
+what you changed, and what it brings, should be new.
+
+    ./gradlew --write-verification-metadata sha256 \
+        :app:assembleDebug :app:assembleDev :app:assembleRelease \
+        :app:testDebugUnitTest -PdevBuild=1 -PreleaseBuild=3
+
+Not covered: the copies of Android that Robolectric downloads by itself for
+the tests. They never go in the app.
 
 ## Releases
 

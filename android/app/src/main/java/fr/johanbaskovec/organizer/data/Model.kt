@@ -96,12 +96,13 @@ fun Todo.encrypted(key: ByteArray): WireTodo {
     return WireTodo(id, E2ee.encrypt(key, json.encodeToString(secret), todoContext(id)), remindAt, false, updatedAt)
 }
 
-fun WireTodo.decrypted(key: ByteArray): Todo {
+/** [old]: the previous data keys, after a new password ([Session.oldKeys]). */
+fun WireTodo.decrypted(key: ByteArray, old: List<ByteArray> = emptyList()): Todo {
     if (deleted) return Todo(id, deleted = true, updatedAt = updatedAt)
     // Without a position: newest first, like the old app showed them.
     val oldPosition = -updatedAt / 1000.0
     return try {
-        val s = json.decodeFromString<TodoSecret>(E2ee.decrypt(key, data, todoContext(id)))
+        val s = json.decodeFromString<TodoSecret>(E2ee.decrypt(listOf(key) + old, data, todoContext(id)))
         Todo(id, s.title, s.done, s.list, s.position ?: oldPosition, s.due, s.dueTime, s.reminder, remindAt, updatedAt)
     } catch (_: Exception) {
         // Shown as unreadable (it can still be deleted) rather than silently dropped.
@@ -114,8 +115,8 @@ fun TodoList.encrypted(key: ByteArray): WireList =
     else WireList(id, E2ee.encrypt(key, json.encodeToString(ListSecret(name, created)), listContext(id)), false, updatedAt)
 
 /** null if it can't be decrypted: its todos then show up in the default list. */
-fun WireList.decrypted(key: ByteArray): TodoList? {
+fun WireList.decrypted(key: ByteArray, old: List<ByteArray> = emptyList()): TodoList? {
     if (deleted) return TodoList(id, deleted = true, updatedAt = updatedAt)
-    return runCatching { json.decodeFromString<ListSecret>(E2ee.decrypt(key, data, listContext(id))) }
+    return runCatching { json.decodeFromString<ListSecret>(E2ee.decrypt(listOf(key) + old, data, listContext(id))) }
         .map { TodoList(id, it.name, it.created, updatedAt) }.getOrNull()
 }

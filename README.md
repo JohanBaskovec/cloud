@@ -32,7 +32,8 @@ session (the cookie the app sends) works with every server. Each server keeps it
 database, keyed by the account's `user_id`. Account ids are never reused.
 
 A session lasts 30 days from its last use: it's renewed at most once a day,
-when a request uses it.
+when a request uses it. It ends 90 days after logging in all the same (a
+stolen session doesn't last for ever): the app then asks for the password.
 
 Accounts are made by invitation: an administrator taps "Invite someone" in
 the app and gives the one-time code (valid 7 days) to the person, who creates
@@ -52,7 +53,10 @@ event notes, repeat rules and reminder settings are encrypted on the phone
 (`android/.../data/E2ee.kt`) and stored as opaque `"v1.<base64url>"` blobs.
 What stays readable: event times (start, end, all-day), and the reminder times
 of todos and single events, which the server needed to notify the websites and
-which the app still sends (a later version could stop).
+which the app still sends (a later version could stop). The event times stay
+readable on purpose (a server will tell when its owner is busy), but the
+encrypted part has a copy of them, which the app uses: the server can't move
+an event unseen.
 
 - **Password:** Argon2id (64 MiB, 3 passes, per-user salt) on the phone, then
   HKDF into two keys: a *login key*, sent to the server (which stores an
@@ -64,22 +68,45 @@ which the app still sends (a later version could stop).
   according to zxcvbn (checked by the app).
 - **Guessing online:** nginx limits logins per IP (10/min); on top of that an
   address (IPv6: its /64) is refused for an hour after 10 failed logins, even
-  with the right password. Never the account: anyone could then lock its owner
-  out by typing wrong passwords. Successful logins don't use up the tries.
+  with the right password. Successful logins don't use up the tries. Against
+  guessing from many addresses, an account refuses *new devices* for an hour
+  after 20 failed logins from new devices (names that don't exist alike, so
+  the answer doesn't tell them apart). Each device gets a token for the
+  account when it logs in (stored hashed, forgotten after a year unused): with
+  it, the account's own phones still log in, so nobody can lock its owner out;
+  the recovery key works too. The recovery key forgets the other devices'
+  tokens (a lost phone may be why it's used). A new password keeps them: the
+  other phones, logged out, log in again with it even while new devices are
+  kept out; a token alone opens nothing. Failed logins older than the hour are
+  deleted as attempts come, failed ones too, so they can't pile up.
+- **Registering** checks the invitation first: without one, the server
+  doesn't say whether a name is taken.
 - **Data key:** a random AES-256-GCM key encrypts the data. The server stores
   it only wrapped (encrypted) by the unlock key, and by the recovery key, so
   any device with the password can open it. Each encrypted value is bound to
   its record (`todo:<id>`, `calendar-event:<id>`, `note:<id>`), so the server can't swap
   values between records undetected.
-- **Recovery key:** 128 random bits shown once at registration (26 characters).
+- **Recovery key:** 128 random bits shown once at registration, and at each
+  password change (26 characters).
   It's the only way back in after a forgotten password: `/recover/*` unwraps
   the data key with it and wraps it again under the new password, and logs the
   other devices out. Nobody, including the server admin, can reset a password
   and keep the data.
 - **Changing the password**, logged in: `/password` needs the login key of
   the current password (a stolen session isn't enough; a wrong one counts as a
-  failed login). The app wraps the same data key under the new password; the
-  data and the recovery key don't change. That session stays, the others end.
+  failed login). The app makes a new data key and a new recovery key (the old
+  recovery key stops working), and sends the previous data keys encrypted with
+  the new one (`old_keys`): every device gets them with its session, to read
+  what isn't encrypted again yet. The app sends everything again encrypted
+  with the new key (todos and events as they are, notes with `same_note` so
+  they keep their date), then `/keys/done` makes the server forget the
+  previous keys: whoever had an old key or recovery key can no longer read the
+  data. An app older than this, or a server that doesn't say `key_change` in
+  `/prelogin`, keeps the same data key and recovery key. The other sessions
+  end. The phone's own is replaced (`new_session`: a new token in the answer's
+  cookie), so that a copy of its token, stolen before, stops working too; the
+  previous one lasts one more minute, for the requests already on their way.
+  An app older than this keeps its session.
 - **On the phone:** see android/README.md.
 - **Server:** SQLite runs with `secure_delete`, so deleted data is
   overwritten, not left in the database file. The page outside `/api` gets a
