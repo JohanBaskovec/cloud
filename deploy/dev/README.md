@@ -54,7 +54,8 @@ the app, as with the real one.
 
 The dev apps run as `webapps-dev`, with their own databases and accounts in
 `/var/lib/dev/` (not backed up), their own session cookie (`session_dev`) and
-limits on memory and CPU. nginx only passes them that cookie, never the live
+limits on memory and CPU. The dev site runs as `website-dev`
+(`dev@site.service.d/`), so it can't read the dev apps' data either. nginx only passes them that cookie, never the live
 session. Contact form messages (dev.johanbaskovec.fr) are stored but not e-mailed.
 
 ## On the server
@@ -68,7 +69,7 @@ version, throw its data away:
 
     systemctl stop dev@todo && rm -r /var/lib/dev/todo && systemctl start dev@todo
 
-Installed from this folder: `dev@.service`, `dev-update.service` and
-`dev-update.timer` in `/etc/systemd/system/`, `dev-update.sh` as
+Installed from this folder: `dev@.service`, `dev@site.service.d/`,
+`dev-update.service` and `dev-update.timer` in `/etc/systemd/system/`, `dev-update.sh` as
 `/usr/local/sbin/dev-update`, `env/` in `/etc/dev/`. nginx: see
 `../nginx/conf.d/dev.conf` for the password and its two files, which aren't in git.

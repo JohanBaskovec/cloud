@@ -13,7 +13,7 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/var/backups/apps
 # SQLite needs to write the databases' -shm side files even to read them.
-ReadWritePaths=/var/lib/accounts /var/lib/todo /var/lib/calendar /var/lib/notes /var/lib/site
+ReadWritePaths=/var/lib/accounts /var/lib/todo /var/lib/calendar /var/lib/notes
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

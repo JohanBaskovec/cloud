@@ -1,12 +1,14 @@
 #!/bin/sh
 # Nightly copies of the apps' SQLite databases, kept 14 days, in
 # /var/backups/apps/YYYY-MM-DD/<app>.db.gz. Run by backup-apps.timer as the
-# webapps user (the owner of the databases). See README.md for restoring.
+# webapps user (the owner of the databases), and by backup-site.timer as
+# website for the site (APPS=site DEST=/var/backups/site). See README.md for
+# restoring.
 set -eu
 
-DEST=/var/backups/apps
+DEST="${DEST:-/var/backups/apps}"
 KEEP_DAYS=14
-APPS="accounts todo calendar notes site"
+APPS="${APPS:-accounts todo calendar notes}"
 
 day=$(date +%F)
 tmp="$DEST/.$day.tmp"

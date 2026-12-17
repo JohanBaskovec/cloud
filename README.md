@@ -123,11 +123,13 @@ makes a backup and goes back by itself if an app doesn't answer
     deploy-live cloud
 
 Each server runs as a systemd service under the `webapps` user, behind nginx and
-Cloudflare.
+Cloudflare. The personal website has a user of its own (`website`): it can't
+read the apps' databases.
 
 Service files are in each app's `deploy/` folder (copy to `/etc/systemd/system/`).
 Data lives in `/var/lib/<app>/` and `/var/lib/accounts/`. Nightly copies of the
-databases are kept 14 days in `/var/backups/apps/` (see `deploy/backup/README.md`).
+databases are kept 14 days in `/var/backups/apps/`, the website's in
+`/var/backups/site/` (see `deploy/backup/README.md`).
 
 ## Configuration (environment variables)
 
