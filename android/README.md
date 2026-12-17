@@ -73,6 +73,30 @@ passes the tests makes a new version, numbered by itself, see
 `./gradlew assembleDev -PdevBuild=1` (not signed; GitHub signs the published
 ones with the dev key).
 
+### What the build downloads
+
+The build only accepts the Gradle and the libraries it was written with: a
+download server that was taken over can't put something else in the app.
+
+- `gradle/wrapper/gradle-wrapper.properties` has the sha256 of the Gradle
+  download (`distributionSha256Sum`). For another version of Gradle, take the
+  new one from https://gradle.org/release-checksums/.
+- `gradle/verification-metadata.xml` has the sha256 of every library and
+  build plugin, as downloaded on Linux (what cloud sessions and GitHub use).
+  A file that isn't listed, or that differs, stops the build with "Dependency
+  verification failed".
+
+After changing a version in `gradle/libs.versions.toml`, list the new files
+(the old ones stay, harmless), and look at the diff before committing: only
+what you changed, and what it brings, should be new.
+
+    ./gradlew --write-verification-metadata sha256 \
+        :app:assembleDebug :app:assembleDev :app:assembleRelease \
+        :app:testDebugUnitTest -PdevBuild=1 -PreleaseBuild=3
+
+Not covered: the copies of Android that Robolectric downloads by itself for
+the tests. They never go in the app.
+
 ## Releases
 
 The real app is built and signed by GitHub, never on the server or a
