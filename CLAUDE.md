@@ -12,10 +12,10 @@ personal data, and don't put them in code comments, tests or commit messages.
 
 Work on a branch, merge it into `dev`: GitHub tests it, and the dev servers
 (https://organizer-dev.johanbaskovec.fr) and the "Organizer dev" app update by
-themselves, see `deploy/dev/README.md`. `main` is what's live: merge `dev` into it only when
+themselves, see `docs/dev.md` in the server repository. `main` is what's live: merge `dev` into it only when
 the user says so, without a merge commit (`git push origin origin/dev:main`).
 Deploying it is a separate step that the user runs on the server, also only
-when they decide: `deploy-live cloud`, see `deploy/live/README.md`.
+when they decide: `deploy-live cloud`, see `docs/live.md` in the server repository.
 
 ## Where to do what
 
@@ -26,6 +26,12 @@ when they decide: `deploy-live cloud`, see `deploy/live/README.md`.
   and backups are done by the user, over SSH (also from their phone). When
   something must happen there, push what's needed and give them the exact
   commands.
+- **The server's configuration** (nginx, services, backups, `dev-update`,
+  `deploy-live`) is in its own repository,
+  https://github.com/JohanBaskovec/server, installed with its `server-config`.
+  `android/e2e/test_android.py` runs nginx with its `etc/nginx/` (from `main`
+  in CI): a change here that needs nginx (a new API address, say) needs the
+  change there, on its `main`, first.
 
 ## Commands
 

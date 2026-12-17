@@ -16,7 +16,7 @@ android {
         versionCode = 2
         versionName = "0.2"
         // One address; nginx sends /todo/, /calendar/ and /notes/ to each server
-        // (deploy/nginx/sites-available/organizer.johanbaskovec.fr).
+        // (etc/nginx/sites-available/organizer.johanbaskovec.fr, server repository).
         for (app in listOf("todo", "calendar", "notes")) {
             val url = providers.gradleProperty("${app}Url").getOrElse("https://organizer.johanbaskovec.fr/$app") // others: for tests
             buildConfigField("String", "${app.uppercase()}_URL", "\"$url\"")
@@ -34,7 +34,7 @@ android {
         debug { applicationIdSuffix = ".debug" }
         // "Organizer dev": a separate app next to the real one, for the dev sites.
         // Built by GitHub and signed there with its own key, like the real one
-        // (.github/workflows/dev.yml, deploy/dev/README.md).
+        // (.github/workflows/dev.yml, docs/dev.md of the server repository).
         create("dev") {
             initWith(getByName("release"))
             applicationIdSuffix = ".dev"

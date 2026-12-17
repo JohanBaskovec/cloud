@@ -4,10 +4,11 @@ creates an account, its todos, events and notes on one phone, reads and
 changes them on others, offline too, checks the servers can't read them,
 resets the password with the recovery key, then does it all again on the
 app's screens. It goes through nginx with the server's own configuration
-(deploy/nginx/): the live site for SyncTest, the dev one (what "Organizer dev"
+(etc/nginx/ of the server repository, at main): the live site for SyncTest, the dev one (what "Organizer dev"
 may reach without the dev password) for ScreensTest.
 
 Usage: python -I android/e2e/test_android.py [gradle options]   (from the repository's root)
+The server repository: $SERVER_REPO, else ../server, else downloaded (git).
 """
 
 import datetime
@@ -38,9 +39,18 @@ def step(name):
     print(f"  ✓ {name}", flush=True)
 
 
+def server_repo(tmp):
+    """The server's configuration: github.com/JohanBaskovec/server."""
+    for path in (os.environ.get("SERVER_REPO"), ROOT.parent / "server"):
+        if path and (pathlib.Path(path) / "etc/nginx").is_dir():
+            return pathlib.Path(path)
+    subprocess.run(["git", "clone", "-q", "--depth", "1", "https://github.com/JohanBaskovec/server", f"{tmp}/server"], check=True)
+    return pathlib.Path(f"{tmp}/server")
+
+
 def nginx(tmp):
     """nginx with the server's files, on LIVE and DEV, without TLS, in front of the local servers."""
-    conf = ROOT / "deploy/nginx"
+    conf = server_repo(tmp) / "etc/nginx"
     os.makedirs(f"{tmp}/nginx/snippets")
     for snippet in (conf / "snippets").iterdir():
         text = snippet.read_text().replace("/etc/nginx/dev.htpasswd", f"{tmp}/nginx/htpasswd")

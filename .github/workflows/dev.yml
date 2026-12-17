@@ -1,6 +1,6 @@
 # Every push or merge to the dev branch: build, test, and publish the programs
 # for the dev sites. The server installs them within a few minutes (see
-# deploy/dev/README.md). If anything fails, the dev sites stay as they are.
+# docs/dev.md in the server repository). If anything fails, the dev sites stay as they are.
 name: Dev build
 
 on:
@@ -38,11 +38,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The server's nginx configuration, which the test goes through.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: JohanBaskovec/server
+          ref: main
+          path: server
+          persist-credentials: false
       - run: sudo -H bash scripts/cloud-setup.sh
       - run: sudo -H bash -c '. ~/.cargo/env && cargo build -p todo -p calendar -p notes' # the Android test runs all three
       - run: sudo install -D android/ci-mirror.init.gradle.kts /root/.gradle/init.d/ci-mirror.init.gradle.kts
       - run: >
-          sudo env -i $CLEAN
+          sudo env -i $CLEAN SERVER_REPO=$GITHUB_WORKSPACE/server
           scripts/ci-run.sh python3 -I android/e2e/test_android.py
 
   # "Organizer dev": made, then opened and used on an emulator. Signed below.

@@ -12,7 +12,8 @@ servers only store encrypted data; the app does the encryption.
 | `notes/`    | Markdown notes: `/api/notes`                                | 3002 | https://organizer.johanbaskovec.fr/notes/ |
 
 One address: nginx sends each prefix to its server and removes it
-(`deploy/nginx/sites-available/organizer.johanbaskovec.fr`), and
+(`etc/nginx/sites-available/organizer.johanbaskovec.fr` in the
+[server](https://github.com/JohanBaskovec/server) repository), and
 https://organizer.johanbaskovec.fr itself shows the page with the link to the
 app. The dev copies are the same on https://organizer-dev.johanbaskovec.fr.
 
@@ -22,8 +23,9 @@ with a link to the app (`common/static/`). Its `sw.js` removes the websites'
 offline copies from the browsers that still have one.
 
 The personal website on https://johanbaskovec.fr (port 3003) is a separate
-project: https://github.com/JohanBaskovec/personal_website_terminal. Its nginx
-config and nightly backup are still here, with the rest of the server setup.
+project: https://github.com/JohanBaskovec/personal_website_terminal. The
+server's configuration (nginx, services, backups, dev and live deploys) is in
+the [server](https://github.com/JohanBaskovec/server) repository.
 
 ## Shared accounts
 
@@ -137,15 +139,16 @@ Against a server taken over:
     ANDROID_HOME=/opt/android-sdk python3 -I android/e2e/test_android.py   # the app against local servers
 
 Both start their own servers, on temporary databases; the Android one puts
-nginx in front, with the server's configuration (`deploy/nginx/`).
+nginx in front, with the server's configuration (`etc/nginx/` of the server
+repository: `$SERVER_REPO`, else `../server`, else downloaded from GitHub).
 
 ## Deploy (on this server)
 
 The `dev` branch is deployed by itself to the dev servers, see
-[deploy/dev/README.md](deploy/dev/README.md). To go live, merge `dev` into `main`
+[docs/dev.md](https://github.com/JohanBaskovec/server/blob/main/docs/dev.md) in the server repository. To go live, merge `dev` into `main`
 and run one command, which takes the programs already tested on the dev servers,
 makes a backup and goes back by itself if an app doesn't answer
-(see [deploy/live/README.md](deploy/live/README.md)):
+(see [docs/live.md](https://github.com/JohanBaskovec/server/blob/main/docs/live.md)):
 
     deploy-live cloud
 
@@ -153,10 +156,10 @@ Each server runs as a systemd service under the `webapps` user, behind nginx and
 Cloudflare. The personal website has a user of its own (`website`): it can't
 read the apps' databases.
 
-Service files are in each app's `deploy/` folder (copy to `/etc/systemd/system/`).
-Data lives in `/var/lib/<app>/` and `/var/lib/accounts/`. Nightly copies of the
-databases are kept 14 days in `/var/backups/apps/`, the website's in
-`/var/backups/site/` (see `deploy/backup/README.md`).
+The service files, nginx and the rest are in the [server](https://github.com/JohanBaskovec/server) repository,
+installed with its `server-config`. Data lives in `/var/lib/<app>/` and
+`/var/lib/accounts/`. Nightly copies of the databases are kept 14 days in
+`/var/backups/apps/` (its `docs/backup.md`).
 
 ## Configuration (environment variables)
 
