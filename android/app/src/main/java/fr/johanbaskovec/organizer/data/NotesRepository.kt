@@ -100,7 +100,7 @@ class NotesRepository(
 
     override suspend fun loggedOut(keepUnsent: Boolean) = withContext(io) {
         dbLock.withLock {
-            if (!keepUnsent || changes().isEmpty()) db.clear()
+            if (!keepUnsent || changes().isEmpty()) db.clear() else db.purgeSynced()
             refresh()
             _status.value = SyncStatus(pending = _data.value.pending.size)
         }
@@ -116,9 +116,9 @@ class NotesRepository(
      * device's version) is a conflict: both are kept, the user chooses.
      */
     suspend fun save(id: String, generation: Int, patch: NotePatch): Note? {
-        if (account.session.value == null) return null
         val now = isoNow()
         val saved = locked {
+            if (account.session.value == null) return@locked null
             val stored = note(id)
             val queued = change(id)
             if (queued?.delete == true || stored?.unreadable == true) return@locked null // deleted meanwhile, or read-only
@@ -144,16 +144,18 @@ class NotesRepository(
     }
 
     suspend fun delete(id: String) {
-        locked {
-            val record = note(id) ?: return@locked
+        val deleted = locked {
+            if (account.session.value == null) return@locked false
+            val record = note(id) ?: return@locked false
             db.remove(LocalDb.Kind.NOTE, id)
             // With the version seen here: if it changed elsewhere meanwhile, the server keeps it (409).
             val version = record.conflict?.version ?: record.version
             if (version > 0) queue(NoteChange(id, delete = true, version = version, at = System.currentTimeMillis()))
             else unqueue(id) // never reached the server
+            true
         }
         refreshNow()
-        onChange()
+        if (deleted) onChange()
     }
 
     /**
@@ -163,9 +165,12 @@ class NotesRepository(
      */
     suspend fun resolveConflict(id: String, keepMine: Boolean): String? {
         val now = isoNow()
+        var resolved = false
         val copy = locked {
+            if (account.session.value == null) return@locked null
             val record = note(id) ?: return@locked null
             val theirs = record.conflict ?: return@locked null
+            resolved = true
             put(record.with(theirs.content).copy(
                 version = theirs.version, updatedAt = theirs.updatedAt, generation = record.generation + 1, conflict = null, base = null,
             ))
@@ -179,7 +184,7 @@ class NotesRepository(
             copy.id
         }
         refreshNow()
-        onChange()
+        if (resolved) onChange()
         return copy
     }
 
@@ -202,12 +207,15 @@ class NotesRepository(
                     pull(session)
                 } while (again && ++rounds < 5)
                 refreshNow()
-                if (errors.isEmpty()) {
-                    _status.update { it.copy(state = SyncState.SYNCED, lastSync = Instant.now(), error = "") }
-                    true
-                } else {
+                if (errors.isNotEmpty()) {
                     _status.update { it.copy(state = SyncState.ERROR, error = errors.first()) }
                     false
+                } else if (again) {
+                    _status.update { it.copy(state = SyncState.IDLE, error = "") }
+                    false
+                } else {
+                    _status.update { it.copy(state = SyncState.SYNCED, lastSync = Instant.now(), error = "") }
+                    true
                 }
             } catch (_: AuthRequired) {
                 account.sessionEnded(session)
@@ -259,8 +267,11 @@ class NotesRepository(
                 // Opened by no key: nothing to do about it.
                 val plain = runCatching { E2ee.decrypt(session.oldKeys, row.data, context(row.id)) }.getOrNull() ?: continue
                 none = false
-                // Changed meanwhile: then with the new key (checked next time). The next sync gets the new version.
-                api.updateNote(row.id, E2ee.encrypt(session.dataKey, plain, context(row.id)), row.version, session.token, sameNote = true)
+                // Changed meanwhile (409): then with the new key (checked next time). The next sync gets the new version.
+                val updated = api.updateNote(row.id, E2ee.encrypt(session.dataKey, plain, context(row.id)), row.version, session.token, sameNote = true)
+                if (!updated.ok && updated.code != 409 && updated.code != 404) {
+                    throw UserError(if (updated.body.isEmpty()) Texts.get(R.string.error_saving_note, updated.code) else api.errorMessage(updated))
+                }
             }
             none
         }
@@ -291,15 +302,16 @@ class NotesRepository(
         val reply = if (isNew) api.createNote(note.id, data, session.token) else api.updateNote(note.id, data, note.version, session.token)
         val conflict = conflictRow(reply)
         when {
-            reply.ok -> sent(entry, note, json.decodeFromString(reply.body))
-            conflict != null -> outdated(note, open(conflict, session), isNew)
-            reply.code == 404 && !isNew -> recreate(note.id) // deleted on another device
+            reply.ok -> sent(entry, note, json.decodeFromString(reply.body), session)
+            conflict != null -> outdated(note, open(conflict, session), isNew, session)
+            reply.code == 404 && !isNew -> recreate(note.id, session) // deleted on another device
             else -> throw UserError(if (reply.body.isEmpty()) Texts.get(R.string.error_saving_note, reply.code) else api.errorMessage(reply))
         }
     }
 
     /** Saved on the server: this device's copy is now based on the new version. */
-    private suspend fun sent(entry: NoteChange, note: Note, row: Row) = locked {
+    private suspend fun sent(entry: NoteChange, note: Note, row: Row, session: Session) = locked {
+        if (account.session.value !== session) return@locked
         val current = note(note.id)
         val queued = change(note.id)
         if (current == null) {
@@ -317,11 +329,12 @@ class NotesRepository(
     }
 
     /** The server has a newer version (409): merge if possible, else keep both until the user chooses. */
-    private suspend fun outdated(note: Note, theirs: Note, isNew: Boolean) {
+    private suspend fun outdated(note: Note, theirs: Note, isNew: Boolean, session: Session) {
         if (theirs.unreadable) throw UserError(Texts.get(R.string.error_their_note_unreadable))
         // A new note that already exists: this device's earlier upload, whose answer was lost.
         val base = if (isNew) theirs.content.takeIf { theirs.version == 1L } else note.base
         locked {
+            if (account.session.value !== session) return@locked
             val current = note(note.id) ?: return@locked
             val queued = change(note.id)
             if (queued == null || queued.delete) return@locked // deleted here meanwhile: its own change handles it
@@ -346,7 +359,8 @@ class NotesRepository(
     }
 
     /** Edited here, deleted on another device: the edit wins, the note is created again. */
-    private suspend fun recreate(id: String) = locked {
+    private suspend fun recreate(id: String, session: Session) = locked {
+        if (account.session.value !== session) return@locked
         note(id)?.let { put(it.copy(version = 0, base = null)) }
         again = true
     }
@@ -360,6 +374,7 @@ class NotesRepository(
             throw UserError(if (reply.body.isEmpty()) Texts.get(R.string.error_deleting_note, reply.code) else api.errorMessage(reply))
         }
         val kept = locked {
+            if (account.session.value !== session) return@locked false
             if (change(entry.id)?.delete != true) return@locked false // created again meanwhile
             unqueue(entry.id)
             restored?.let(::put)

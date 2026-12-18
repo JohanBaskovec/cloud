@@ -74,7 +74,7 @@ class CalendarRepository(
 
     override suspend fun loggedOut(keepUnsent: Boolean) = withContext(io) {
         dbLock.withLock {
-            if (!keepUnsent || db.pendingCount() == 0) db.clear()
+            if (!keepUnsent || db.pendingCount() == 0) db.clear() else db.purgeSynced()
             refresh()
             _status.value = SyncStatus(pending = db.pendingCount())
         }
@@ -90,24 +90,35 @@ class CalendarRepository(
         withContext(io) {
             dbLock.withLock {
                 if (account.session.value == null) return@withContext
-                db.transaction {
-                    for (event in events) {
-                        // Newest edit wins on the server, so make sure this one counts as newer.
-                        val stamp = maxOf(System.currentTimeMillis(), (db.event(event.id)?.updatedAt ?: event.updatedAt) + 1)
-                        val saved = event.copy(updatedAt = stamp, occurrence = null)
-                        db.put(saved)
-                        db.queue(LocalDb.Pending(LocalDb.Kind.EVENT, saved.id, saved.updatedAt))
-                    }
-                }
-                refresh()
+                saveLocked(events)
             }
             onChange(true)
         }
     }
 
+    private fun saveLocked(events: List<CalendarEvent>) {
+        db.transaction {
+            for (event in events) {
+                // Newest edit wins on the server, so make sure this one counts as newer.
+                val stamp = maxOf(System.currentTimeMillis(), (db.event(event.id)?.updatedAt ?: event.updatedAt) + 1)
+                val saved = event.copy(updatedAt = stamp, occurrence = null)
+                db.put(saved)
+                db.queue(LocalDb.Pending(LocalDb.Kind.EVENT, saved.id, saved.updatedAt))
+            }
+        }
+        refresh()
+    }
+
     suspend fun delete(id: String) {
-        val event = withContext(io) { dbLock.withLock { db.event(id) } } ?: return
-        save(listOf(event.copy(deleted = true)))
+        val deleted = withContext(io) {
+            dbLock.withLock {
+                if (account.session.value == null) return@withContext false
+                val event = db.event(id) ?: return@withContext false
+                saveLocked(listOf(event.copy(deleted = true)))
+                true
+            }
+        }
+        if (deleted) onChange(true)
     }
 
     /** The current version of an occurrence's series, and the series' changed occurrences; null if it's gone. */
@@ -140,9 +151,15 @@ class CalendarRepository(
             _status.update { it.copy(state = SyncState.SYNCING) }
             try {
                 var rounds = 0
-                do { val more = syncOnce(session) } while (more && ++rounds < MAX_ROUNDS)
-                _status.update { it.copy(state = SyncState.SYNCED, lastSync = Instant.now(), error = "") }
-                true
+                var more: Boolean
+                do { more = syncOnce(session) } while (more && ++rounds < MAX_ROUNDS)
+                if (more) {
+                    _status.update { it.copy(state = SyncState.IDLE, error = "") }
+                    false
+                } else {
+                    _status.update { it.copy(state = SyncState.SYNCED, lastSync = Instant.now(), error = "") }
+                    true
+                }
             } catch (_: AuthRequired) {
                 account.sessionEnded(session)
                 true

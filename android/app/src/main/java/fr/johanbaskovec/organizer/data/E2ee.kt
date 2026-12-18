@@ -4,6 +4,7 @@ import fr.johanbaskovec.organizer.R
 import java.security.SecureRandom
 import java.text.Normalizer
 import java.util.Base64
+import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
@@ -32,8 +33,10 @@ object E2ee {
     /** Keys derived from the password: [authKey] is sent to the server, [unlockKey] never. */
     class PasswordKeys(val authKey: String, val unlockKey: ByteArray)
 
+    private const val SALT_BYTES = 16
     private const val IV_BYTES = 12
-    private const val TAG_BITS = 128
+    private const val TAG_BYTES = 16
+    private const val TAG_BITS = TAG_BYTES * 8
     private val KEY_AAD = "jb-apps data key v1".toByteArray()
     private val OLD_KEYS_AAD = "jb-apps old data keys v1".toByteArray()
     private val random = SecureRandom()
@@ -42,7 +45,7 @@ object E2ee {
     const val KDF = "argon2id-65536-3-1"
 
     private fun randomBytes(n: Int) = ByteArray(n).also(random::nextBytes)
-    fun newSalt(): String = toB64url(randomBytes(16))
+    fun newSalt(): String = toB64url(randomBytes(SALT_BYTES))
     fun newDataKey(): ByteArray = randomBytes(32)
 
     // ---- Encoding: base64url without padding ----
@@ -54,11 +57,20 @@ object E2ee {
 
     /** Deliberately slow and memory-hungry (64 MiB): call it off the main thread. */
     fun passwordKeys(password: String, salt: String, kdf: String): PasswordKeys {
-        val master = masterKey(password, fromB64url(salt), kdf)
-        return PasswordKeys(
-            authKey = toB64url(hkdf(master, "jb-apps login v1")),
-            unlockKey = hkdf(master, "jb-apps unlock v1"),
-        )
+        val saltBytes = runCatching { fromB64url(salt) }.getOrNull()
+        if (saltBytes == null || saltBytes.size != SALT_BYTES) throw UserError(Texts.get(R.string.error_strange_kdf))
+        val master = masterKey(password, saltBytes, kdf)
+        var login: ByteArray? = null
+        return try {
+            login = hkdf(master, "jb-apps login v1")
+            PasswordKeys(
+                authKey = toB64url(login),
+                unlockKey = hkdf(master, "jb-apps unlock v1"),
+            )
+        } finally {
+            master.fill(0)
+            login?.fill(0)
+        }
     }
 
     /**
@@ -98,24 +110,40 @@ object E2ee {
                 .build()
         )
         val out = ByteArray(32)
-        generator.generateBytes(Normalizer.normalize(password, Normalizer.Form.NFC).toByteArray(), out)
+        val passwordBytes = Normalizer.normalize(password, Normalizer.Form.NFC).toByteArray()
+        try {
+            generator.generateBytes(passwordBytes, out)
+        } finally {
+            passwordBytes.fill(0)
+        }
         return out
     }
 
     /** HKDF-SHA256 with an empty salt, 32 bytes out (so a single block). */
     private fun hkdf(ikm: ByteArray, info: String): ByteArray {
         val prk = hmac(ByteArray(32), ikm)
-        return hmac(prk, info.toByteArray() + 1)
+        return try {
+            hmac(prk, info.toByteArray() + 1)
+        } finally {
+            prk.fill(0)
+        }
     }
 
     private fun hmac(key: ByteArray, data: ByteArray): ByteArray =
         Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(key, "HmacSHA256")); doFinal(data) }
 
     /** The same idea for the recovery key: it's already random, so no slow Argon2 is needed. */
-    fun recoveryKeys(recovery: ByteArray) = PasswordKeys(
-        authKey = toB64url(hkdf(recovery, "jb-apps recovery login v1")),
-        unlockKey = hkdf(recovery, "jb-apps recovery unlock v1"),
-    )
+    fun recoveryKeys(recovery: ByteArray): PasswordKeys {
+        val login = hkdf(recovery, "jb-apps recovery login v1")
+        return try {
+            PasswordKeys(
+                authKey = toB64url(login),
+                unlockKey = hkdf(recovery, "jb-apps recovery unlock v1"),
+            )
+        } finally {
+            login.fill(0)
+        }
+    }
 
     /** Lock the data key with an unlock key: base64url(iv | encrypted key). */
     fun wrapDataKey(unlockKey: ByteArray, dataKey: ByteArray): String = toB64url(seal(unlockKey, dataKey, KEY_AAD))
@@ -128,15 +156,30 @@ object E2ee {
      * encrypted again with it, the devices need the previous keys: the server
      * keeps them locked by the new one ("v1.<base64url(iv | encrypted keys)>").
      */
-    fun lockOldKeys(dataKey: ByteArray, oldKeys: List<ByteArray>): String =
-        "v1." + toB64url(seal(dataKey, oldKeys.fold(ByteArray(0)) { all, key -> all + key }, OLD_KEYS_AAD))
+    fun lockOldKeys(dataKey: ByteArray, oldKeys: List<ByteArray>): String {
+        val plain = ByteArray(oldKeys.sumOf { it.size })
+        var at = 0
+        for (key in oldKeys) {
+            key.copyInto(plain, at)
+            at += key.size
+        }
+        return try {
+            "v1." + toB64url(seal(dataKey, plain, OLD_KEYS_AAD))
+        } finally {
+            plain.fill(0)
+        }
+    }
 
     /** The previous keys. Throws if [dataKey] didn't lock them. */
     fun unlockOldKeys(dataKey: ByteArray, locked: String): List<ByteArray> {
         require(locked.startsWith("v1.")) { "unknown encryption format" }
         val bytes = open(dataKey, fromB64url(locked.substring(3)), OLD_KEYS_AAD)
-        require(bytes.size % 32 == 0) { "not keys" }
-        return (bytes.indices step 32).map { bytes.copyOfRange(it, it + 32) }
+        return try {
+            require(bytes.size % 32 == 0) { "not keys" }
+            (bytes.indices step 32).map { bytes.copyOfRange(it, it + 32) }
+        } finally {
+            bytes.fill(0)
+        }
     }
 
     // ---- Recovery key: 128 random bits, written as 26 characters ----
@@ -157,7 +200,7 @@ object E2ee {
 
     /** A typed recovery key (case, spaces and dashes don't matter), or null if it isn't one. */
     fun parseRecoveryKey(text: String): ByteArray? {
-        val clean = text.uppercase().replace(Regex("[\\s-]"), "").replace('O', '0').replace(Regex("[IL]"), "1")
+        val clean = text.uppercase(Locale.ROOT).replace(Regex("[\\s-]"), "").replace('O', '0').replace(Regex("[IL]"), "1")
         if (clean.length != 26 || clean.any { it !in BASE32 }) return null
         val bits = clean.map { BASE32.indexOf(it).toString(2).padStart(5, '0') }.joinToString("")
         return ByteArray(16) { bits.substring(it * 8, it * 8 + 8).toInt(2).toByte() }
@@ -192,8 +235,10 @@ object E2ee {
         return iv + cipher(Cipher.ENCRYPT_MODE, key, iv, aad).doFinal(plain)
     }
 
-    private fun open(key: ByteArray, sealed: ByteArray, aad: ByteArray): ByteArray =
-        cipher(Cipher.DECRYPT_MODE, key, sealed.copyOf(IV_BYTES), aad).doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
+    private fun open(key: ByteArray, sealed: ByteArray, aad: ByteArray): ByteArray {
+        require(sealed.size >= IV_BYTES + TAG_BYTES) { "ciphertext too short" }
+        return cipher(Cipher.DECRYPT_MODE, key, sealed.copyOf(IV_BYTES), aad).doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
+    }
 
     private fun cipher(mode: Int, key: ByteArray, iv: ByteArray, aad: ByteArray): Cipher =
         Cipher.getInstance("AES/GCM/NoPadding").apply {

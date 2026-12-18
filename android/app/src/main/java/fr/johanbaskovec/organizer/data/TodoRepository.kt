@@ -89,7 +89,7 @@ class TodoRepository(
 
     override suspend fun loggedOut(keepUnsent: Boolean) = withContext(io) {
         dbLock.withLock {
-            if (!keepUnsent || db.pendingCount() == 0) db.clear()
+            if (!keepUnsent || db.pendingCount() == 0) db.clear() else db.purgeSynced()
             refresh()
             _status.value = SyncStatus(pending = db.pendingCount())
         }
@@ -198,9 +198,16 @@ class TodoRepository(
             val session = account.session.value ?: return@withContext true
             _status.update { it.copy(state = SyncState.SYNCING) }
             try {
-                do { val more = syncOnce(session) } while (more)
-                _status.update { it.copy(state = SyncState.SYNCED, lastSync = Instant.now(), error = "") }
-                true
+                var rounds = 0
+                var more: Boolean
+                do { more = syncOnce(session) } while (more && ++rounds < MAX_ROUNDS)
+                if (more) {
+                    _status.update { it.copy(state = SyncState.IDLE, error = "") }
+                    false
+                } else {
+                    _status.update { it.copy(state = SyncState.SYNCED, lastSync = Instant.now(), error = "") }
+                    true
+                }
             } catch (_: AuthRequired) {
                 account.sessionEnded(session)
                 true
@@ -258,5 +265,6 @@ class TodoRepository(
         const val USER = "user"
         const val CURSOR = "cursor"
         const val BATCH = 500 // the server takes at most 1000 changes at once
+        const val MAX_ROUNDS = 20 // the rest goes with the next sync
     }
 }

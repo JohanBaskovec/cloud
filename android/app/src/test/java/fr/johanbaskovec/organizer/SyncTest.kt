@@ -187,6 +187,7 @@ class SyncTest {
         a.repo.sync()
         assertNull(a.repo.session.value)
         assertTrue(a.account.loggedOutNotice.value.contains("logged out"))
+        assertEquals(listOf("Typed while logged out"), a.db.todos().map { it.title })
         a.account.login(user, password)
         assertEquals("sent back: a known device", device, device())
         assertTrue(a.repo.sync())

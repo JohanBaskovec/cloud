@@ -1,6 +1,5 @@
 package fr.johanbaskovec.organizer.ui
 
-import android.content.ClipData
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -109,6 +108,7 @@ fun MainScreen(model: MainViewModel, todos: Todos, username: String, allowNotifi
 /** The code to give to the person invited: copy it, or share it with the app's address. */
 @Composable
 private fun InvitationDialog(state: InviteState, close: () -> Unit) {
+    SecureWindowEffect()
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -149,7 +149,7 @@ private fun InvitationDialog(state: InviteState, close: () -> Unit) {
                 if (ready != null) {
                     TextButton({
                         scope.launch {
-                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("", ready.invitation.code)))
+                            clipboard.setClipEntry(ClipEntry(recoveryKeyClip(ready.invitation.code)))
                             copied = true
                         }
                     }) { Text(stringResource(if (copied) R.string.copied else R.string.copy)) }

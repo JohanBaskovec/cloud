@@ -33,12 +33,13 @@ open class App : Application() {
     val reminders by lazy { Reminders(this) }
 
     /** One login for the three apps; each has its own server and its own database on the phone. */
-    open val account by lazy { Account(Api(BuildConfig.TODO_URL), SessionStore(this, KeystoreVault())) }
-    open val repository by lazy { TodoRepository(LocalDb(this), Api(BuildConfig.TODO_URL), account, onChange = ::todosChanged) }
+    private val httpClient by lazy { Api.defaultClient() }
+    open val account by lazy { Account(Api(BuildConfig.TODO_URL, httpClient), SessionStore(this, KeystoreVault())) }
+    open val repository by lazy { TodoRepository(LocalDb(this), Api(BuildConfig.TODO_URL, httpClient), account, onChange = ::todosChanged) }
     open val calendar by lazy {
-        CalendarRepository(LocalDb(this, "calendar.db"), Api(BuildConfig.CALENDAR_URL), account, onChange = ::eventsChanged)
+        CalendarRepository(LocalDb(this, "calendar.db"), Api(BuildConfig.CALENDAR_URL, httpClient), account, onChange = ::eventsChanged)
     }
-    open val notes: NotesRepository by lazy { NotesRepository(LocalDb(this, "notes.db"), Api(BuildConfig.NOTES_URL), account, onChange = ::notesChanged) }
+    open val notes: NotesRepository by lazy { NotesRepository(LocalDb(this, "notes.db"), Api(BuildConfig.NOTES_URL, httpClient), account, onChange = ::notesChanged) }
 
     /** Edits that must be saved in the order they were made (typing in a note), one after the other. */
     private val serial = Channel<suspend () -> Unit>(Channel.UNLIMITED)

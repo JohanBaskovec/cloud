@@ -52,6 +52,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true; buildConfig = true }
+    dependenciesInfo { includeInApk = false; includeInBundle = false }
     packaging { resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "org/bouncycastle/**/*.properties") }
     testOptions.unitTests {
         isIncludeAndroidResources = true

@@ -105,6 +105,7 @@ private fun PasswordField(
 /** Logged in: a new password, with the current one. Then [close] goes back to the app. */
 @Composable
 fun ChangePasswordScreen(state: PasswordChange, onChange: (String, String, String) -> Unit, close: () -> Unit) {
+    SecureWindowEffect()
     // Not saved: passwords must not be written anywhere.
     var current by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -160,7 +161,7 @@ fun LoginForm(state: LoginState, notice: String, onLogin: (String, String) -> Un
 
 @Composable
 fun RegisterForm(state: LoginState, onRegister: (String, String, String, String) -> Unit, onBack: () -> Unit) {
-    var invitation by rememberSaveable { mutableStateOf("") }
+    var invitation by remember { mutableStateOf("") }
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var again by remember { mutableStateOf("") }
@@ -170,7 +171,10 @@ fun RegisterForm(state: LoginState, onRegister: (String, String, String, String)
         OutlinedTextField(
             invitation, { invitation = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.invitation_code)) },
             singleLine = true, enabled = !state.busy,
-            keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Next),
+            keyboardOptions = KeyboardOptions(
+                KeyboardCapitalization.Characters, autoCorrectEnabled = false,
+                keyboardType = KeyboardType.Password, imeAction = ImeAction.Next,
+            ),
         )
         Hint(stringResource(R.string.invitation_code_hint))
         UsernameField(username, { username = it }, !state.busy)
@@ -200,7 +204,10 @@ fun RecoverForm(state: LoginState, onRecover: (String, String, String, String) -
         OutlinedTextField(
             key, { key = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.recovery_key)) },
             singleLine = true, enabled = !state.busy,
-            keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Next),
+            keyboardOptions = KeyboardOptions(
+                KeyboardCapitalization.Characters, autoCorrectEnabled = false,
+                keyboardType = KeyboardType.Password, imeAction = ImeAction.Next,
+            ),
         )
         PasswordField(password, { password = it }, stringResource(R.string.new_password), !state.busy, new = true, null)
         PasswordField(again, { again = it }, stringResource(R.string.confirm_new_password), !state.busy, new = true, submit)
@@ -223,11 +230,7 @@ fun RecoveryKeyScreen(key: String, onSaved: () -> Unit) {
     val scope = rememberCoroutineScope()
     BackHandler {} // it won't be shown again: leaving is only by "Continue"
     // The key opens everything: not in screenshots, screen recordings or the list of recent apps.
-    val window = LocalActivity.current?.window
-    DisposableEffect(window) {
-        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
-    }
+    SecureWindowEffect()
     AuthPage(stringResource(R.string.your_recovery_key)) {
         Text(stringResource(R.string.recovery_key_explained))
         SelectionContainer {
@@ -248,6 +251,32 @@ fun RecoveryKeyScreen(key: String, onSaved: () -> Unit) {
             Text(stringResource(R.string.recovery_key_saved))
         }
         Button(onSaved, Modifier.fillMaxWidth(), enabled = saved) { Text(stringResource(R.string.continue_)) }
+    }
+}
+
+private val secureWindows = java.util.WeakHashMap<android.view.Window, Int>()
+
+/** Keeps FLAG_SECURE set while at least one sensitive screen or dialog is shown on this window. */
+@Composable
+internal fun SecureWindowEffect() {
+    val window = LocalActivity.current?.window
+    DisposableEffect(window) {
+        if (window != null) {
+            val count = (secureWindows[window] ?: 0) + 1
+            secureWindows[window] = count
+            if (count == 1) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            if (window != null) {
+                val count = (secureWindows[window] ?: 1) - 1
+                if (count <= 0) {
+                    secureWindows.remove(window)
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    secureWindows[window] = count
+                }
+            }
+        }
     }
 }
 

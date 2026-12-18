@@ -18,8 +18,9 @@ class ReminderReceiver : BroadcastReceiver() {
                 if (intent.action == Reminders.ACTION_DONE && id != null) {
                     app.reminders.cancel(id)
                     app.repository.editTodo(id) { it.copy(done = true) }
+                } else {
+                    app.updateReminders()
                 }
-                app.updateReminders()
             } finally {
                 result.finish()
             }

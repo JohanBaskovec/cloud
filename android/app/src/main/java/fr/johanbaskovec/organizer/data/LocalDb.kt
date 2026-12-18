@@ -105,13 +105,38 @@ class LocalDb(context: Context, name: String? = "todo.db") : SQLiteOpenHelper(co
         writableDatabase.delete("notified", "id = ?", arrayOf(id))
     }
 
+    /**
+     * Keep only changes not yet sent to the server (and the account id so the
+     * same account can send them when it logs back in); purge everything else.
+     */
+    fun purgeSynced() {
+        transaction {
+            writableDatabase.delete(
+                "records",
+                "kind != ? AND NOT EXISTS (SELECT 1 FROM outbox WHERE outbox.kind = records.kind AND outbox.id = records.id) " +
+                    "AND NOT (kind = ? AND EXISTS (SELECT 1 FROM records c WHERE c.kind = ? AND c.id = records.id))",
+                arrayOf(Kind.NOTE_CHANGE.name, Kind.NOTE.name, Kind.NOTE_CHANGE.name),
+            )
+            writableDatabase.delete("meta", "key != ?", arrayOf("user"))
+            writableDatabase.delete("notified", null, null)
+        }
+        checkpoint()
+    }
+
     /** Forget everything (logout, or another account logs in). */
     fun clear() {
         transaction {
             for (table in listOf("records", "outbox", "meta", "notified")) writableDatabase.delete(table, null, null)
         }
+        checkpoint()
+    }
+
+    private fun checkpoint() {
         // The write-ahead log still has the old text: apply it and empty it.
-        writableDatabase.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+        val busy = writableDatabase.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use {
+            if (it.moveToFirst()) it.getInt(0) else 1
+        }
+        if (busy != 0) runCatching { writableDatabase.execSQL("VACUUM") }
     }
 
     private fun strings(sql: String, vararg args: String): List<String> =

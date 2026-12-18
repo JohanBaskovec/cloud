@@ -24,7 +24,7 @@ class PasswordChangeUnsure : AuthRequired(Texts.get(R.string.error_password_chan
 /** The servers' JSON API. Calls block: use them off the main thread. */
 class Api(
     private val baseUrl: String,
-    private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(40, TimeUnit.SECONDS).build(),
+    private val client: OkHttpClient = defaultClient(),
     private val cookieName: String = BuildConfig.COOKIE_NAME,
 ) {
     @Serializable
@@ -120,8 +120,12 @@ class Api(
     fun login(username: String, password: String, device: String? = null): Session {
         val keys = json.decodeFromString<LoginKeys>(post("/prelogin", json.encodeToString(Prelogin(username)), null).first)
         val derived = E2ee.passwordKeys(password, keys.salt, keys.kdf)
-        val (body, token) = post("/login", json.encodeToString(Login(username, derived.authKey, device)), null)
-        return session(body, token, derived.unlockKey)
+        return try {
+            val (body, token) = post("/login", json.encodeToString(Login(username, derived.authKey, device)), null)
+            session(body, token, derived.unlockKey)
+        } finally {
+            derived.unlockKey.fill(0)
+        }
     }
 
     /**
@@ -135,12 +139,19 @@ class Api(
         val dataKey = E2ee.newDataKey()
         val recovery = E2ee.newRecoveryKey()
         val recoveryKeys = E2ee.recoveryKeys(recovery.bytes)
-        val request = Register(
-            username, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, dataKey),
-            recoveryKeys.authKey, E2ee.wrapDataKey(recoveryKeys.unlockKey, dataKey), invitation?.takeIf { it.isNotBlank() },
-        )
-        val (body, token) = post("/register", json.encodeToString(request), null)
-        return session(body, token, derived.unlockKey) to recovery.text
+        return try {
+            val request = Register(
+                username, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, dataKey),
+                recoveryKeys.authKey, E2ee.wrapDataKey(recoveryKeys.unlockKey, dataKey), invitation?.takeIf { it.isNotBlank() },
+            )
+            val (body, token) = post("/register", json.encodeToString(request), null)
+            session(body, token, derived.unlockKey) to recovery.text
+        } finally {
+            derived.unlockKey.fill(0)
+            dataKey.fill(0)
+            recovery.bytes.fill(0)
+            recoveryKeys.unlockKey.fill(0)
+        }
     }
 
     /**
@@ -151,56 +162,64 @@ class Api(
     fun recover(username: String, recoveryKey: String, newPassword: String): Session {
         val bytes = E2ee.parseRecoveryKey(recoveryKey) ?: throw UserError(Texts.get(R.string.error_not_a_recovery_key))
         val recovery = E2ee.recoveryKeys(bytes)
-        val locked = json.decodeFromString<RecoveryLocked>(
-            post("/recover/start", json.encodeToString(RecoverStart(username, recovery.authKey)), null).first)
-        val dataKey = E2ee.unwrapDataKey(recovery.unlockKey, locked.recoveryWrappedKey)
-        val salt = E2ee.newSalt()
-        val derived = E2ee.passwordKeys(newPassword, salt, E2ee.KDF)
-        val request = RecoverFinish(username, recovery.authKey, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, dataKey))
-        val (body, token) = post("/recover/finish", json.encodeToString(request), null)
-        return session(body, token, derived.unlockKey)
+        var dataKey: ByteArray? = null
+        var derived: E2ee.PasswordKeys? = null
+        return try {
+            val locked = json.decodeFromString<RecoveryLocked>(
+                post("/recover/start", json.encodeToString(RecoverStart(username, recovery.authKey)), null).first)
+            dataKey = E2ee.unwrapDataKey(recovery.unlockKey, locked.recoveryWrappedKey)
+            val salt = E2ee.newSalt()
+            derived = E2ee.passwordKeys(newPassword, salt, E2ee.KDF)
+            val request = RecoverFinish(username, recovery.authKey, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, dataKey))
+            val (body, token) = post("/recover/finish", json.encodeToString(request), null)
+            session(body, token, derived.unlockKey)
+        } finally {
+            bytes.fill(0)
+            recovery.unlockKey.fill(0)
+            dataKey?.fill(0)
+            derived?.unlockKey?.fill(0)
+        }
     }
 
     /**
      * A new password, for [session]'s user, who proves they know the [current]
      * one, with a new data key, locked by the new password and a new recovery
      * key; the previous keys go along, locked by the new one, until everything
-     * is encrypted again ([Account.finishKeyChange]). A server that can't take
-     * a new data key gets the same one, locked by the new password: the
-     * recovery key then stays. This phone stays logged in, with a new session
-     * token if the server gives one; the other devices are logged out.
+     * is encrypted again ([Account.finishKeyChange]). Refuses to proceed if the
+     * server doesn't advertise `key_change`, so a compromised server can't
+     * silently prevent key rotation. This phone stays logged in, with a new
+     * session token if the server gives one; the other devices are logged out.
      */
     fun changePassword(session: Session, current: String, newPassword: String): PasswordChanged {
         val keys = json.decodeFromString<LoginKeys>(post("/prelogin", json.encodeToString(Prelogin(session.username)), null).first)
+        if (!keys.keyChange) throw UserError(Texts.get(R.string.error_no_key_change))
         val old = E2ee.passwordKeys(current, keys.salt, keys.kdf)
         val salt = E2ee.newSalt()
         val derived = E2ee.passwordKeys(newPassword, salt, E2ee.KDF)
-        if (!keys.keyChange) {
-            val request = ChangePassword(old.authKey, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, session.dataKey))
-            val (body, token) = post("/password", json.encodeToString(request), session.token)
-            val device = json.decodeFromString<Me>(body).device
-            val now = token?.let {
-                Session(session.userId, session.username, it, session.dataKey, session.oldKeys, session.lockedOldKeys, session.admin, device)
-            }
-            return PasswordChanged(device, now)
-        }
         val dataKey = E2ee.newDataKey()
         val recovery = E2ee.newRecoveryKey()
         val recoveryKeys = E2ee.recoveryKeys(recovery.bytes)
-        val oldKeys = listOf(session.dataKey) + session.oldKeys
-        val locked = E2ee.lockOldKeys(dataKey, oldKeys)
-        val request = ChangePassword(
-            old.authKey, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, dataKey),
-            recoveryKeys.authKey, E2ee.wrapDataKey(recoveryKeys.unlockKey, dataKey), locked,
-        )
-        val (body, token) = try {
-            post("/password", json.encodeToString(request), session.token)
-        } catch (_: OfflineError) {
-            throw PasswordChangeUnsure() // logging in again answers
+        return try {
+            val oldKeys = listOf(session.dataKey) + session.oldKeys
+            val locked = E2ee.lockOldKeys(dataKey, oldKeys)
+            val request = ChangePassword(
+                old.authKey, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, dataKey),
+                recoveryKeys.authKey, E2ee.wrapDataKey(recoveryKeys.unlockKey, dataKey), locked,
+            )
+            val (body, token) = try {
+                post("/password", json.encodeToString(request), session.token)
+            } catch (_: OfflineError) {
+                throw PasswordChangeUnsure() // logging in again answers
+            }
+            val me = json.decodeFromString<Me>(body)
+            val now = Session(session.userId, session.username, token ?: session.token, dataKey, oldKeys, locked, admin = session.admin, device = me.device)
+            PasswordChanged(me.device, now, recovery.text)
+        } finally {
+            old.unlockKey.fill(0)
+            derived.unlockKey.fill(0)
+            recovery.bytes.fill(0)
+            recoveryKeys.unlockKey.fill(0)
         }
-        val me = json.decodeFromString<Me>(body)
-        val now = Session(session.userId, session.username, token ?: session.token, dataKey, oldKeys, locked, admin = session.admin, device = me.device)
-        return PasswordChanged(me.device, now, recovery.text)
     }
 
     /** Everything is encrypted with the new data key: the server can forget the previous ones ([locked]). */
@@ -305,7 +324,11 @@ class Api(
             .build()
         try {
             client.newCall(request).execute().use { response ->
-                val text = response.body.string()
+                val responseBody = response.body
+                val source = responseBody.source()
+                source.request(MAX_RESPONSE_BYTES + 1)
+                if (source.buffer.size > MAX_RESPONSE_BYTES) throw UserError(Texts.get(R.string.error_server, response.code))
+                val text = responseBody.string()
                 if (response.code == 401) {
                     // nginx asking for a password (the dev servers' gate, for an address it doesn't let
                     // the app through) isn't the end of the session: logging out wouldn't help.
@@ -323,5 +346,19 @@ class Api(
 
     private fun sessionToken(response: Response): String? =
         response.headers.values("Set-Cookie")
-            .firstOrNull { it.startsWith("$cookieName=") }?.substringAfter("=")?.substringBefore(";")
+            .firstOrNull { it.startsWith("$cookieName=") }
+            ?.substringAfter("=")?.substringBefore(";")?.trim()?.ifEmpty { null }
+
+    companion object {
+        private const val MAX_RESPONSE_BYTES = 16L * 1024 * 1024
+
+        /** Never follows redirects (manual Cookie headers must never leave the configured host). */
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(40, TimeUnit.SECONDS)
+            .build()
+    }
 }

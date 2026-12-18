@@ -96,12 +96,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             calendar.open()
             notes.open()
         }
-        // Logged out: the invitation dialog and the password page belong to the account that left.
+        // Logged out: the invitation dialog, open note, list and password page belong to the account that left.
         viewModelScope.launch {
             account.session.collect {
                 if (it == null) {
                     invitation.value = null
                     passwordChange.value = null
+                    openNote.value = null
+                    recoveryKey.value = null
+                    openList(DEFAULT_LIST)
                 }
             }
         }
@@ -119,12 +122,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setSort(value: Sort) {
         sort.value = value
-        prefs.edit { putString("sort", value.name.lowercase()) }
+        prefs.edit { putString("sort", value.name.lowercase(java.util.Locale.ROOT)) }
     }
 
     fun setCalendarView(value: CalendarView) {
         calendarView.value = value
-        prefs.edit { putString("calendar-view", value.name.lowercase()) }
+        prefs.edit { putString("calendar-view", value.name.lowercase(java.util.Locale.ROOT)) }
     }
 
     /** Shown once, right after creating the account or changing the password; kept nowhere else. */

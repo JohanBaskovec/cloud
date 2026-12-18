@@ -89,12 +89,16 @@ class MainActivity : ComponentActivity() {
     private fun openFrom(intent: Intent) {
         val data = intent.data?.takeIf { intent.action == Intent.ACTION_VIEW } ?: return
         val target = data.schemeSpecificPart ?: return
-        if (data.scheme == Reminders.DAY_SCHEME) {
-            runCatching { LocalDate.parse(target) }.getOrNull()?.let { model.day.value = it }
-            model.openTab(Tab.CALENDAR)
-        } else {
-            model.openList(target)
-            model.openTab(Tab.TODOS)
+        when (data.scheme) {
+            Reminders.DAY_SCHEME -> {
+                runCatching { LocalDate.parse(target) }.getOrNull()?.let { model.day.value = it }
+                model.openTab(Tab.CALENDAR)
+            }
+            "organizer" -> {
+                if (runCatching { java.util.UUID.fromString(target) }.isFailure) return
+                model.openList(target)
+                model.openTab(Tab.TODOS)
+            }
         }
     }
 

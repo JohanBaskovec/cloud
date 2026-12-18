@@ -63,6 +63,7 @@ class KeystoreVault : Vault {
     }
 
     override fun open(sealed: ByteArray): ByteArray {
+        require(sealed.size >= IV_BYTES + 16) { "session too short" }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 0, IV_BYTES))
         return cipher.doFinal(sealed, IV_BYTES, sealed.size - IV_BYTES)
@@ -83,13 +84,23 @@ class SessionStore(context: Context, private val vault: Vault, name: String = "s
     fun load(): Session? {
         val sealed = prefs.getString("session", null) ?: return null
         return runCatching {
-            json.decodeFromString<Session>(vault.open(Base64.decode(sealed, Base64.NO_WRAP)).decodeToString())
+            val plain = vault.open(Base64.decode(sealed, Base64.NO_WRAP))
+            try {
+                json.decodeFromString<Session>(plain.decodeToString())
+            } finally {
+                plain.fill(0)
+            }
         }.getOrNull()
     }
 
     fun save(session: Session) {
-        val sealed = vault.seal(json.encodeToString(session).toByteArray())
-        prefs.edit(commit = true) { putString("session", Base64.encodeToString(sealed, Base64.NO_WRAP)) }
+        val plain = json.encodeToString(session).toByteArray()
+        try {
+            val sealed = vault.seal(plain)
+            prefs.edit(commit = true) { putString("session", Base64.encodeToString(sealed, Base64.NO_WRAP)) }
+        } finally {
+            plain.fill(0)
+        }
     }
 
     /** Logging out keeps the [device] tokens. */
@@ -106,7 +117,7 @@ class SessionStore(context: Context, private val vault: Vault, name: String = "s
 
     fun saveDevice(username: String, token: String) = prefs.edit(commit = true) { putString(deviceKey(username), token) }
 
-    private fun deviceKey(username: String) = "device:" + username.trim().lowercase()
+    private fun deviceKey(username: String) = "device:" + username.trim().lowercase(java.util.Locale.ROOT)
 
     /**
      * The previous data keys (locked, as [Session.lockedOldKeys]) whose data

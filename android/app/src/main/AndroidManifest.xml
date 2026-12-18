@@ -20,7 +20,8 @@
         android:label="${label}"
         android:localeConfig="@xml/locales_config"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Organizer">
+        android:theme="@style/Theme.Organizer"
+        android:usesCleartextTraffic="false">
 
         <activity
             android:name=".ui.MainActivity"

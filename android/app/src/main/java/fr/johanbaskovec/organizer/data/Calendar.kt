@@ -125,13 +125,13 @@ fun CalendarEvent.encrypted(key: ByteArray): WireEvent {
     return WireEvent(id, data, allDay, start, end, remindAt, seriesId, false, updatedAt)
 }
 
-/** null if it can't be decrypted: skipped, as on the website. [old]: as for todos. */
+/** null if it can't be decrypted or has invalid dates/recurrence: skipped, as on the website. [old]: as for todos. */
 fun WireEvent.decrypted(key: ByteArray, old: List<ByteArray> = emptyList()): CalendarEvent? {
     if (deleted) return CalendarEvent(id, allDay = allDay, start = start, end = end, seriesId = seriesId, deleted = true, updatedAt = updatedAt)
-    return runCatching { secretJson.decodeFromString<EventSecret>(E2ee.decrypt(listOf(key) + old, data, eventContext(id))) }.map {
+    return runCatching { secretJson.decodeFromString<EventSecret>(E2ee.decrypt(listOf(key) + old, data, eventContext(id))) }.mapCatching {
         // With the copies, the server's version of the times doesn't matter.
         val copied = it.start != null
-        CalendarEvent(
+        val event = CalendarEvent(
             id, it.title, it.notes,
             allDay = if (copied) it.allDay ?: false else allDay,
             start = if (copied) it.start!! else start,
@@ -140,5 +140,22 @@ fun WireEvent.decrypted(key: ByteArray, old: List<ByteArray> = emptyList()): Cal
             seriesId = if (copied) it.seriesId else seriesId,
             deleted = false, updatedAt = updatedAt,
         )
+        validateEvent(event)
+        event
     }.getOrNull()
+}
+
+private val VALID_FREQS = setOf(Repeat.DAILY, Repeat.WEEKLY, Repeat.MONTHLY, Repeat.YEARLY)
+
+private fun validateEvent(event: CalendarEvent) {
+    val r = event.range()
+    require(if (event.allDay) r.start < r.end else r.start <= r.end) { "invalid event range" }
+    for (ex in event.exdates) java.time.LocalDate.parse(ex)
+    event.repeat?.let { rule ->
+        require(rule.freq in VALID_FREQS) { "invalid repeat freq" }
+        require(rule.interval in 1..1000) { "invalid repeat interval" }
+        rule.days?.let { days -> require(days.all { it in 0..6 }) { "invalid repeat days" } }
+        rule.until?.let { java.time.LocalDate.parse(it) }
+        rule.count?.let { require(it in 1..100_000) { "invalid repeat count" } }
+    }
 }

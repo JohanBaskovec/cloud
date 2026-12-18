@@ -138,20 +138,24 @@ private fun safeUrl(url: String) = url.takeIf { Regex("^(https?|mailto):", Regex
 
 fun inlineMarkdown(text: String, linkColor: Color, codeBackground: Color): AnnotatedString = buildAnnotatedString {
     fun plain(s: String) = append(s.replace(ESCAPED, "$1"))
-    fun add(s: String) {
+    fun add(s: String, depth: Int = 0) {
+        if (depth >= 8) {
+            plain(s)
+            return
+        }
         var at = 0
         for (m in INLINE.findAll(s)) {
             plain(s.substring(at, m.range.first))
             val g = m.groups
             when {
                 g[1] != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground)) { append(g[1]!!.value) }
-                g[2] != null || g[3] != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { add((g[2] ?: g[3])!!.value) }
-                g[4] != null -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { add(g[4]!!.value) }
-                g[5] != null || g[6] != null -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { add((g[5] ?: g[6])!!.value) }
+                g[2] != null || g[3] != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { add((g[2] ?: g[3])!!.value, depth + 1) }
+                g[4] != null -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { add(g[4]!!.value, depth + 1) }
+                g[5] != null || g[6] != null -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { add((g[5] ?: g[6])!!.value, depth + 1) }
                 g[7] != null -> {
                     val url = safeUrl(g[8]!!.value)
-                    if (url == null) add(g[7]!!.value)
-                    else withLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)))) { add(g[7]!!.value) }
+                    if (url == null) add(g[7]!!.value, depth + 1)
+                    else withLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)))) { add(g[7]!!.value, depth + 1) }
                 }
                 else -> withLink(LinkAnnotation.Url(m.value, TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)))) { append(m.value) }
             }
@@ -257,7 +261,7 @@ fun continueList(old: TextFieldValue, new: TextFieldValue): TextFieldValue? {
         return TextFieldValue(old.text.substring(0, lineStart) + old.text.substring(pos), TextRange(lineStart))
     }
     val number = m.groups[3]?.value
-    val marker = if (number != null) "${number.toLong() + 1}${m.groupValues[4]}" else m.groupValues[2]
+    val marker = number?.toLongOrNull()?.let { "${it + 1}${m.groupValues[4]}" } ?: m.groupValues[2]
     val insert = "\n${m.groupValues[1]}$marker ${if (m.groups[5] != null) "[ ] " else ""}"
     return TextFieldValue(old.text.substring(0, pos) + insert + old.text.substring(pos), TextRange(pos + insert.length))
 }

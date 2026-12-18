@@ -45,6 +45,7 @@ class Reminders(private val context: Context) {
     init {
         val channel = NotificationChannel(CHANNEL, Texts.get(R.string.channel_reminders), NotificationManager.IMPORTANCE_HIGH)
         channel.description = Texts.get(R.string.channel_reminders_description)
+        channel.lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
         notifications.createNotificationChannel(channel)
         notifications.createNotificationChannel(
             NotificationChannel(CHANNEL_ACCOUNT, Texts.get(R.string.channel_account), NotificationManager.IMPORTANCE_DEFAULT)
@@ -128,12 +129,22 @@ class Reminders(private val context: Context) {
         }
     }
 
+    private fun publicReminder() = NotificationCompat.Builder(context, CHANNEL)
+        .setSmallIcon(R.drawable.ic_notification)
+        .setColor(0xFF2563EB.toInt())
+        .setContentTitle(Texts.get(R.string.reminder))
+        .setCategory(NotificationCompat.CATEGORY_REMINDER)
+        .build()
+
     private fun show(todo: Todo) {
         val done = PendingIntent.getBroadcast(
             context, 0,
             Intent(context, ReminderReceiver::class.java).setAction(ACTION_DONE).setData(uri(todo.id)),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val doneAction = NotificationCompat.Action.Builder(0, Texts.get(R.string.done), done)
+            .setAuthenticationRequired(true)
+            .build()
         notify(
             todo.id, ID_REMINDER,
             NotificationCompat.Builder(context, CHANNEL)
@@ -141,8 +152,10 @@ class Reminders(private val context: Context) {
                 .setContentText(todo.dueLabel(grace = Duration.ofMinutes(2))?.text)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicReminder())
                 .setContentIntent(openApp(Intent.ACTION_VIEW, uri(todo.list)))
-                .addAction(0, Texts.get(R.string.done), done),
+                .addAction(doneAction),
         )
     }
 
@@ -157,6 +170,8 @@ class Reminders(private val context: Context) {
                 .setContentText(text)
                 .setCategory(NotificationCompat.CATEGORY_EVENT)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicReminder())
                 .setContentIntent(openApp(Intent.ACTION_VIEW, Uri.fromParts(DAY_SCHEME, start.toLocalDate().toString(), null))),
         )
     }
