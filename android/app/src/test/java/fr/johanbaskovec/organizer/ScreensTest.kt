@@ -278,6 +278,9 @@ class ScreensTest {
         ui.onNodeWithText("Confirm the new password").performTextInput(password)
         shot("recover")
         click("Set the new password")
+        waitFor("the new recovery key", 60) { ui.onAllNodesWithText("Your recovery key").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("I have saved my recovery key").performClick()
+        click("Continue")
         waitFor("the todos", 60) { todos.any { it.title == "Typed on the phone" } }
         assertEquals(user, app.account.session.value!!.username)
     }

@@ -90,15 +90,21 @@ class Account(
         start(session)
     }
 
-    /** Forgotten password: a new one, with the recovery key. The data stays as it is. */
-    suspend fun recover(username: String, recoveryKey: String, newPassword: String) {
+    /**
+     * Forgotten password: a new password, a new data key, and a new recovery key.
+     * [showRecoveryKey] gets the new recovery key before the account opens, to
+     * show it once: it's kept nowhere.
+     */
+    suspend fun recover(username: String, recoveryKey: String, newPassword: String, showRecoveryKey: (String) -> Unit = {}) {
         if (username.isBlank() || recoveryKey.isBlank() || newPassword.isEmpty()) throw UserError(Texts.get(R.string.error_fill_all))
         open()
-        start(withContext(Dispatchers.Default) {
+        val (session, newRecoveryKey) = withContext(Dispatchers.Default) {
             if (E2ee.parseRecoveryKey(recoveryKey) == null) throw UserError(Texts.get(R.string.error_not_a_recovery_key))
             Passwords.check(newPassword, username.trim())
             api.recover(username.trim(), recoveryKey, newPassword)
-        })
+        }
+        showRecoveryKey(newRecoveryKey)
+        start(session)
     }
 
     /**

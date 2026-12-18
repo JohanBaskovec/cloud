@@ -43,7 +43,7 @@
     <string name="password_rules">Au moins 16 caractères, difficile à deviner. Quelques mots pris au hasard font un mot de passe solide et facile à retenir.</string>
     <string name="recovery_key">Clé de récupération</string>
     <string name="recovery_key_where">Votre clé de récupération a été affichée à la création du compte, ou à votre dernier changement de mot de passe. C’est le seul moyen de retrouver l’accès : personne ne peut réinitialiser votre mot de passe à votre place.</string>
-    <string name="recover_logs_out">Vos autres appareils seront déconnectés.</string>
+    <string name="recover_logs_out">Vos données changent aussi de clé, et vous recevez une nouvelle clé de récupération : l’ancienne ne marchera plus. Vos autres appareils seront déconnectés.</string>
     <string name="your_recovery_key">Votre clé de récupération</string>
     <string name="recovery_key_explained">Si vous oubliez votre mot de passe, cette clé est le seul moyen de récupérer vos données. Personne d’autre ne peut le réinitialiser pour vous.</string>
     <string name="recovery_key_store">Gardez-la dans un gestionnaire de mots de passe ou notez-la. Elle ne sera plus affichée.</string>

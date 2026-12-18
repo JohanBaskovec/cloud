@@ -144,7 +144,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun recover(username: String, key: String, password: String, again: String) = authenticate {
         sameTwice(password, again)
-        account.recover(username, key, password)
+        account.recover(username, key, password) { recoveryKey.value = it }
     }
 
     /** A new password is typed twice: a typo would lock the person out of their data. */

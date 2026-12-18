@@ -76,7 +76,11 @@ class Api(
     private data class RecoverStart(val username: String, @SerialName("recovery_auth") val recoveryAuth: String)
 
     @Serializable
-    private data class RecoveryLocked(@SerialName("recovery_wrapped_key") val recoveryWrappedKey: String)
+    private data class RecoveryLocked(
+        @SerialName("recovery_wrapped_key") val recoveryWrappedKey: String,
+        @SerialName("key_change") val keyChange: Boolean = false,
+        @SerialName("old_keys") val oldKeys: String? = null,
+    )
 
     @Serializable
     private data class RecoverFinish(
@@ -86,6 +90,9 @@ class Api(
         val kdf: String,
         @SerialName("auth_key") val authKey: String,
         @SerialName("wrapped_key") val wrappedKey: String,
+        @SerialName("new_recovery_auth") val newRecoveryAuth: String? = null,
+        @SerialName("new_recovery_wrapped_key") val newRecoveryWrappedKey: String? = null,
+        @SerialName("old_keys") val oldKeys: String? = null,
     )
 
     @Serializable
@@ -155,28 +162,49 @@ class Api(
     }
 
     /**
-     * Forgotten password: the recovery key opens the data key, which is then
-     * locked with the new password. The data itself doesn't change. Logs out
-     * the other devices.
+     * Forgotten password: the recovery key opens the previous data key, then
+     * generates a new data key and a new recovery key (refusing if the server
+     * doesn't advertise `key_change`), locking the previous keys under the new
+     * one until everything is encrypted again ([Account.finishKeyChange]). Logs
+     * out the other devices and returns the session and the new recovery key.
      */
-    fun recover(username: String, recoveryKey: String, newPassword: String): Session {
+    fun recover(username: String, recoveryKey: String, newPassword: String): Pair<Session, String> {
         val bytes = E2ee.parseRecoveryKey(recoveryKey) ?: throw UserError(Texts.get(R.string.error_not_a_recovery_key))
         val recovery = E2ee.recoveryKeys(bytes)
-        var dataKey: ByteArray? = null
+        var oldDataKey: ByteArray? = null
+        var priorOldKeys: List<ByteArray> = emptyList()
+        var newDataKey: ByteArray? = null
+        var newRecovery: E2ee.RecoveryKey? = null
+        var newRecoveryKeys: E2ee.PasswordKeys? = null
         var derived: E2ee.PasswordKeys? = null
         return try {
             val locked = json.decodeFromString<RecoveryLocked>(
                 post("/recover/start", json.encodeToString(RecoverStart(username, recovery.authKey)), null).first)
-            dataKey = E2ee.unwrapDataKey(recovery.unlockKey, locked.recoveryWrappedKey)
+            if (!locked.keyChange) throw UserError(Texts.get(R.string.error_no_key_change))
+            oldDataKey = E2ee.unwrapDataKey(recovery.unlockKey, locked.recoveryWrappedKey)
+            priorOldKeys = locked.oldKeys?.let { runCatching { E2ee.unlockOldKeys(oldDataKey, it) }.getOrNull() } ?: emptyList()
             val salt = E2ee.newSalt()
             derived = E2ee.passwordKeys(newPassword, salt, E2ee.KDF)
-            val request = RecoverFinish(username, recovery.authKey, salt, E2ee.KDF, derived.authKey, E2ee.wrapDataKey(derived.unlockKey, dataKey))
+            newDataKey = E2ee.newDataKey()
+            newRecovery = E2ee.newRecoveryKey()
+            newRecoveryKeys = E2ee.recoveryKeys(newRecovery.bytes)
+            val allOldKeys = listOf(oldDataKey) + priorOldKeys
+            val lockedOld = E2ee.lockOldKeys(newDataKey, allOldKeys)
+            val request = RecoverFinish(
+                username, recovery.authKey, salt, E2ee.KDF, derived.authKey,
+                E2ee.wrapDataKey(derived.unlockKey, newDataKey),
+                newRecoveryKeys.authKey, E2ee.wrapDataKey(newRecoveryKeys.unlockKey, newDataKey), lockedOld,
+            )
             val (body, token) = post("/recover/finish", json.encodeToString(request), null)
-            session(body, token, derived.unlockKey)
+            session(body, token, derived.unlockKey) to newRecovery.text
         } finally {
             bytes.fill(0)
             recovery.unlockKey.fill(0)
-            dataKey?.fill(0)
+            oldDataKey?.fill(0)
+            priorOldKeys.forEach { it.fill(0) }
+            newDataKey?.fill(0)
+            newRecovery?.bytes?.fill(0)
+            newRecoveryKeys?.unlockKey?.fill(0)
             derived?.unlockKey?.fill(0)
         }
     }

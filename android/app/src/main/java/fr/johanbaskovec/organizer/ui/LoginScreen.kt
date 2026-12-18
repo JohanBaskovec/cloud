@@ -69,6 +69,7 @@ fun LoginScreen(model: MainViewModel) {
 
 @Composable
 private fun AuthPage(title: String, content: @Composable ColumnScope.() -> Unit) {
+    SecureWindowEffect()
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),

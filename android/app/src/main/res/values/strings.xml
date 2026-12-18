@@ -44,7 +44,7 @@
     <string name="password_rules">At least 16 characters, hard to guess. A few random words make a strong password that’s easy to remember.</string>
     <string name="recovery_key">Recovery key</string>
     <string name="recovery_key_where">Your recovery key was shown when you created your account, or when you last changed your password. It’s the only way back in: nobody can reset your password for you.</string>
-    <string name="recover_logs_out">Your other devices will be logged out.</string>
+    <string name="recover_logs_out">Your data gets a new key too, and you get a new recovery key: the old one will stop working. Your other devices will be logged out.</string>
     <string name="your_recovery_key">Your recovery key</string>
     <string name="recovery_key_explained">If you forget your password, this key is the only way to get your data back. Nobody else can reset it for you.</string>
     <string name="recovery_key_store">Store it in a password manager or write it down. It won’t be shown again.</string>

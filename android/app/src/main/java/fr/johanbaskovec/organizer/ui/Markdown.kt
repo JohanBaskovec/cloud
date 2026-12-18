@@ -56,7 +56,7 @@ sealed interface MdBlock {
     data object Rule : MdBlock
 }
 
-private val HEADING = Regex("""^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$""")
+private val HEADING = Regex("""^\s{0,3}(#{1,6})\s+(.*)$""")
 private val ITEM = Regex("""^(\s*)([-*+]|\d+[.)])\s+(?:\[([ xX])\]\s+)?(.*)$""")
 private val QUOTE = Regex("""^\s{0,3}>\s?(.*)$""")
 private val FENCE_LINE = Regex("""^\s*(`{3,}|~{3,})""")
@@ -92,7 +92,7 @@ fun parseMarkdown(text: String): List<MdBlock> {
             HEADING.matches(line) -> {
                 endParagraph()
                 val m = HEADING.find(line)!!
-                blocks += MdBlock.Heading(m.groupValues[1].length, m.groupValues[2])
+                blocks += MdBlock.Heading(m.groupValues[1].length, m.groupValues[2].trimEnd().trimEnd('#').trimEnd())
             }
             ITEM.matches(line) -> {
                 endParagraph()

@@ -313,25 +313,32 @@ class SyncTest {
 
     @Test fun `9 forgotten password - the recovery key sets a new one, the data stays readable`() = runBlocking {
         val a = phone("a")
-        val key = File(System.getenv("E2E_RECOVERY_FILE")!!).readText()
+        val recoveryFile = File(System.getenv("E2E_RECOVERY_FILE")!!)
+        val key = recoveryFile.readText()
         val r = Phone("r").apply { open() }
         val newPassword = System.getenv("E2E_NEW_PASSWORD")!!
+        val oldKey = a.account.session.value!!.dataKey
         fun error(block: suspend () -> Unit) = runBlocking { runCatching { block() }.exceptionOrNull()?.message ?: "none" }
         assertTrue(error { r.account.recover(user, "not a key", newPassword) }.contains("doesn’t look like a recovery key"))
         assertTrue(error { r.account.recover(user, "0000-0000-0000-0000-0000-0000-00", newPassword) }.contains("Wrong username or recovery key"))
         assertTrue(error { r.account.recover(user, key, "short") }.contains("16 characters"))
-        r.account.recover(user, key.lowercase().replace("-", " "), newPassword) // as typed by hand
+        var newRecoveryKey: String? = null
+        r.account.recover(user, key.lowercase().replace("-", " "), newPassword) { newRecoveryKey = it } // as typed by hand
+        assertTrue(Regex("([0-9A-Z]{4}-){6}[0-9A-Z]{2}").matches(newRecoveryKey!!) && newRecoveryKey != key)
+        assertFalse(r.account.session.value!!.dataKey.contentEquals(oldKey))
         assertTrue(r.syncAll())
+        assertEquals(emptyList<ByteArray>(), r.account.session.value!!.oldKeys)
+        assertNull(r.account.session.value!!.lockedOldKeys)
         assertEquals(a.todos.toSet(), r.todos.toSet())
         assertEquals(a.events.toSet(), r.events.toSet())
         assertEquals(a.allNotes.map { it.body }.toSet(), r.allNotes.map { it.body }.toSet())
-        // The other phones are logged out, the old password no longer works, the new one does.
+        // The other phones are logged out, the old password and old recovery key no longer work, the new ones do.
         a.repo.sync()
         assertNull(a.repo.session.value)
         assertTrue(error { Phone("x2").apply { open() }.account.login(user, password) }.contains("Wrong username or password"))
+        assertTrue(error { Phone("r2").apply { open() }.account.recover(user, key, newPassword) }.contains("Wrong username or recovery key"))
         Phone("n").apply { open(); account.login(user, newPassword); assertTrue(syncAll()); assertEquals(r.todos.toSet(), todos.toSet()) }
-        // The recovery key still works afterwards: it's the same one.
-        assertEquals("none", error { Phone("r2").apply { open() }.account.recover(user, key, newPassword) })
+        recoveryFile.writeText(newRecoveryKey!!)
     }
 
     @Test fun `9b changes the password, logged in - new keys, this phone goes on, the others log in again`() = runBlocking {
