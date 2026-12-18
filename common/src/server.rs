@@ -112,6 +112,13 @@ pub async fn landing_page(uri: Uri) -> Response {
         .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
+/// Middleware adding `Cache-Control: no-store` to API responses so proxies
+/// and clients never cache account keys or encrypted payloads.
+pub async fn no_store(mut response: Response) -> Response {
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
 /// Browser security headers, for every response. `csp` is usually [`CSP`].
 pub fn add_security_headers(response: &mut Response, csp: &'static str) {
     let headers = response.headers_mut();

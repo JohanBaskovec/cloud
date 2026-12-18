@@ -521,6 +521,7 @@ async fn login(
     jar: CookieJar,
     Json(req): Json<Login>,
 ) -> Result<(CookieJar, Json<Me>), AppError> {
+    check_secret_len("auth_key", &req.auth_key)?;
     count_attempt(&accounts, Tries::Address, &address.0).await?;
     let user = find_user(&accounts, &req.username).await?;
     let known_device = match (&user, &req.device) {
@@ -740,12 +741,17 @@ struct RecoverStart {
 /// key locked by it (only the recovery key can unlock it).
 async fn recover_start(
     State(accounts): State<Accounts>,
+    address: ClientAddress,
     Json(req): Json<RecoverStart>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    check_secret_len("recovery_auth", &req.recovery_auth)?;
+    let key = format!("recovery:{}", address.0);
+    count_attempt(&accounts, Tries::Address, &key).await?;
     let user = find_user(&accounts, &req.username).await?;
     if !verify(&accounts, req.recovery_auth, user.as_ref().map(|u| u.recovery_auth_hash.as_str())).await? {
         return Err(AppError::InvalidRecovery);
     }
+    attempt_succeeded(&accounts, Tries::Address, &key).await?;
     Ok(Json(serde_json::json!({ "recovery_wrapped_key": user.expect("verified").recovery_wrapped_key })))
 }
 
@@ -764,17 +770,22 @@ struct RecoverFinish {
 /// locked by the new password). Logs out all other sessions.
 async fn recover_finish(
     State(accounts): State<Accounts>,
+    address: ClientAddress,
     jar: CookieJar,
     Json(req): Json<RecoverFinish>,
 ) -> Result<(CookieJar, Json<Me>), AppError> {
     check_kdf(&req.kdf)?;
+    check_secret_len("recovery_auth", &req.recovery_auth)?;
     check_b64("salt", &req.salt, SALT_LEN)?;
     check_b64("auth_key", &req.auth_key, AUTH_KEY_LEN)?;
     check_b64("wrapped_key", &req.wrapped_key, WRAPPED_KEY_LEN)?;
+    let key = format!("recovery:{}", address.0);
+    count_attempt(&accounts, Tries::Address, &key).await?;
     let user = find_user(&accounts, &req.username).await?;
     if !verify(&accounts, req.recovery_auth, user.as_ref().map(|u| u.recovery_auth_hash.as_str())).await? {
         return Err(AppError::InvalidRecovery);
     }
+    attempt_succeeded(&accounts, Tries::Address, &key).await?;
     let user = user.expect("verified");
 
     let auth_hash = hash_secret(req.auth_key).await?;
@@ -994,9 +1005,21 @@ fn hash_token(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
+/// Maximum accepted length of a client-sent auth/recovery key before Argon2.
+const MAX_SECRET_LEN: usize = 256;
+/// How long a login/recovery waits for an Argon2 slot before failing with 429.
+const ARGON2_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+async fn acquire_argon2_slot() -> Result<tokio::sync::SemaphorePermit<'static>, AppError> {
+    tokio::time::timeout(ARGON2_WAIT, ARGON2_SLOTS.acquire())
+        .await
+        .map_err(|_| AppError::TooManyRequests)?
+        .map_err(|e| AppError::Internal(e.to_string()))
+}
+
 /// Argon2 is deliberately slow, so run it off the async worker threads.
 async fn hash_secret(secret: String) -> Result<String, AppError> {
-    let _slot = ARGON2_SLOTS.acquire().await.map_err(|e| AppError::Internal(e.to_string()))?;
+    let _slot = acquire_argon2_slot().await?;
     tokio::task::spawn_blocking(move || {
         Argon2::default()
             .hash_password(secret.as_bytes())
@@ -1008,7 +1031,7 @@ async fn hash_secret(secret: String) -> Result<String, AppError> {
 }
 
 async fn verify_secret(secret: String, stored_hash: String) -> Result<bool, AppError> {
-    let _slot = ARGON2_SLOTS.acquire().await.map_err(|e| AppError::Internal(e.to_string()))?;
+    let _slot = acquire_argon2_slot().await?;
     tokio::task::spawn_blocking(move || {
         let parsed = PasswordHash::new(&stored_hash)
             .map_err(|e| AppError::Internal(format!("bad stored hash: {e}")))?;
@@ -1016,6 +1039,14 @@ async fn verify_secret(secret: String, stored_hash: String) -> Result<bool, AppE
     })
     .await
     .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+fn check_secret_len(name: &str, value: &str) -> Result<(), AppError> {
+    if value.len() <= MAX_SECRET_LEN {
+        Ok(())
+    } else {
+        Err(AppError::BadRequest(format!("{name} is too long")))
+    }
 }
 
 /// New keys must be made the current way. An old page (loaded before the

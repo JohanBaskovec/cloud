@@ -30,7 +30,9 @@ async fn main() -> Result<(), BoxError> {
     server::run_migrations(&sqlx::migrate!("./migrations"), &db).await?;
     let accounts = Accounts::from_env().await?;
 
-    let api = common::accounts::router().route("/sync", post(sync::sync));
+    let api = common::accounts::router()
+        .route("/sync", post(sync::sync))
+        .layer(middleware::map_response(server::no_store));
 
     let app = Router::new()
         .nest("/api", api)

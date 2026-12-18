@@ -61,9 +61,10 @@ macro_rules! note_columns {
 /// fingerprint of the versions they have (`If-None-Match`); if nothing
 /// changed, the answer is a tiny 304 instead of every note again.
 pub async fn list(State(state): State<AppState>, user: AuthUser, headers: HeaderMap) -> Result<Response, AppError> {
+    let mut tx = state.db.begin().await?;
     let versions: Vec<(String, i64)> = sqlx::query_as("SELECT id, version FROM notes WHERE user_id = ? ORDER BY id")
         .bind(user.id)
-        .fetch_all(&state.db)
+        .fetch_all(&mut *tx)
         .await?;
     let etag = format!("\"{:016x}\"", versions_fingerprint(&versions));
     let cache = [(header::ETAG, etag.clone()), (header::CACHE_CONTROL, "no-store".to_string())];
@@ -75,7 +76,7 @@ pub async fn list(State(state): State<AppState>, user: AuthUser, headers: Header
         "SELECT ", note_columns!(), " FROM notes WHERE user_id = ? ORDER BY updated_at DESC"
     ))
     .bind(user.id)
-    .fetch_all(&state.db)
+    .fetch_all(&mut *tx)
     .await?;
     Ok((cache, Json(notes)).into_response())
 }

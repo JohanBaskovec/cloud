@@ -107,10 +107,11 @@ pub async fn sync(
     // edit lost to a newer one, the device must get the winner even when that
     // one is older than its cursor.
     for e in &req.changes {
-        if !events.iter().any(|x| x.id == e.id) {
+        let id = e.id.to_lowercase();
+        if !events.iter().any(|x| x.id == id) {
             let current: Option<Event> =
                 sqlx::query_as(concat!("SELECT ", event_columns!(), " FROM events WHERE id = ? AND user_id = ?"))
-                    .bind(&e.id)
+                    .bind(&id)
                     .bind(user.id)
                     .fetch_optional(&mut *tx)
                     .await?;
@@ -125,6 +126,8 @@ type Tx = sqlx::Transaction<'static, sqlx::Sqlite>;
 
 /// Store one change from a device: last write wins.
 async fn save_change(tx: &mut Tx, user_id: i64, e: &Event) -> Result<(), AppError> {
+    let id = e.id.to_lowercase();
+    let series_id = e.series_id.as_deref().map(str::to_lowercase);
     // Insert, or update if this edit is at least as recent as the stored one.
     // `user_id` check: an id belonging to another user is silently ignored.
     // Every write gets the next change number (`rev`); SQLite allows one
@@ -145,7 +148,7 @@ async fn save_change(tx: &mut Tx, user_id: i64, e: &Event) -> Result<(), AppErro
          WHERE events.user_id = excluded.user_id
            AND excluded.updated_at >= events.updated_at",
     )
-    .bind(&e.id)
+    .bind(&id)
     .bind(user_id)
     // Nothing of a deleted event is kept but its id and times.
     .bind(if e.deleted { "" } else { e.data.as_str() })
@@ -153,7 +156,7 @@ async fn save_change(tx: &mut Tx, user_id: i64, e: &Event) -> Result<(), AppErro
     .bind(&e.start)
     .bind(&e.end)
     .bind(if e.deleted { None } else { e.remind_at })
-    .bind(&e.series_id)
+    .bind(&series_id)
     .bind(e.deleted)
     .bind(e.updated_at)
     .execute(&mut **tx)
@@ -173,11 +176,11 @@ async fn save_change(tx: &mut Tx, user_id: i64, e: &Event) -> Result<(), AppErro
              WHERE series_id = ? AND user_id = ? AND deleted = 0",
         )
         .bind(e.updated_at)
-        .bind(&e.id)
+        .bind(&id)
         .bind(user_id)
         .execute(&mut **tx)
         .await?;
-    } else if e.series_id.is_some() {
+    } else if series_id.is_some() {
         // A changed occurrence of a series deleted meanwhile (e.g. edited on a
         // device that was offline): it goes too. The device gets it back as
         // deleted in this sync's answer.
@@ -187,7 +190,7 @@ async fn save_change(tx: &mut Tx, user_id: i64, e: &Event) -> Result<(), AppErro
              WHERE id = ? AND deleted = 0
                AND series_id IN (SELECT id FROM events WHERE user_id = ? AND deleted = 1)",
         )
-        .bind(&e.id)
+        .bind(&id)
         .bind(user_id)
         .execute(&mut **tx)
         .await?;
@@ -206,11 +209,11 @@ fn validate(e: &Event) -> Result<(), AppError> {
     }
 
     if let Some(series) = &e.series_id
-        && (uuid::Uuid::parse_str(series).is_err() || *series == e.id)
+        && (uuid::Uuid::parse_str(series).is_err() || series.eq_ignore_ascii_case(&e.id))
     {
         return bad("series_id must be another event's UUID");
     }
-    check_times(e.all_day, &e.start, &e.end).or_else(|msg| bad(msg))
+    check_times(e.all_day, &e.start, &e.end).or_else(bad)
 }
 
 /// Start and end in the right format (dates for all-day events, else UTC

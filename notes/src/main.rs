@@ -36,7 +36,8 @@ async fn main() -> Result<(), BoxError> {
 
     let api = common::accounts::router()
         .route("/notes", get(notes::list).post(notes::create))
-        .route("/notes/{id}", put(notes::update).delete(notes::delete));
+        .route("/notes/{id}", put(notes::update).delete(notes::delete))
+        .layer(middleware::map_response(server::no_store));
 
     let app = Router::new()
         .nest("/api", api)

@@ -421,6 +421,26 @@ with tempfile.TemporaryDirectory() as tmp:
         missed = [i for i in written if i not in seen]
         assert written and not missed, f"{len(missed)} of {len(written)} events missed"
         step(f"calendar: a device syncing while others write gets every event ({len(written)} written)")
+
+        # ---- API security headers, recovery lockout, oversized keys and calendar UUID normalization ----
+        for port in PORTS.values():
+            status, headers, _ = request(port, "/api/me", cookie=renewed)
+            assert status == 200 and headers.get("Cache-Control") == "no-store", (port, status, headers.get("Cache-Control"))
+        assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": "A" * 300})[0] == 400
+        assert request(PORTS["todo"], "/api/recover/start", {"username": user, "recovery_auth": "A" * 300})[0] == 400
+        rec_guesser = "203.0.113.99"
+        for i in range(10):
+            assert request(PORTS["todo"], "/api/recover/start", {"username": user, "recovery_auth": b64(32)}, address=rec_guesser)[0] == 401, i
+        assert request(PORTS["todo"], "/api/recover/start", {"username": user, "recovery_auth": rotated_recovery_auth}, address=rec_guesser)[0] == 429
+        assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": final_auth}, address=rec_guesser)[0] == 200  # login bucket is separate
+        upper_id = str(uuid.uuid4()).upper()
+        assert request(PORTS["calendar"], "/api/sync", {"cursor": 0, "changes": [
+            {"id": upper_id, "series_id": upper_id.lower(), "data": "v1." + b64(40), "all_day": True,
+             "start": "2027-01-04", "end": "2027-01-05", "updated_at": 1}]}, member_cookie)[0] == 400
+        res = cal_sync(0, [{"id": upper_id, "data": "v1." + b64(40), "all_day": True,
+                            "start": "2027-01-04", "end": "2027-01-05", "updated_at": 1}])
+        assert any(e["id"] == upper_id.lower() for e in res["events"]), res
+        step("API responses set Cache-Control: no-store; recovery attempts are limited per address; calendar normalizes UUID case")
     finally:
         for server in servers:
             server.terminate()
