@@ -9,7 +9,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 sdk() { # directory, file (with its folder), SHA-1 (from dl.google.com/android/repository/**/*2-3.xml)
-    curl -fsSL --retry 3 "https://dl.google.com/android/repository/$2" -o "$tmp/sdk.zip"
+    curl -fsSL --proto =https --proto-redir =https --retry 3 "https://dl.google.com/android/repository/$2" -o "$tmp/sdk.zip"
     echo "$3  $tmp/sdk.zip" | sha1sum -c --quiet
     mkdir "$tmp/unpacked"
     unzip -q "$tmp/sdk.zip" -d "$tmp/unpacked"
@@ -43,7 +43,7 @@ tag.id=aosp_atd
 target=android-34
 INI
 
-log=/tmp/emulator.log
+log=$tmp/emulator.log
 nohup $ANDROID_HOME/emulator/emulator -avd test -no-window -no-audio -no-snapshot -no-boot-anim \
     -accel on -gpu swiftshader_indirect >$log 2>&1 &
 pid=$!

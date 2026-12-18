@@ -51,19 +51,28 @@ def served_files(commit: str, app: str) -> dict[str, str]:
     return files
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f"unexpected redirect to {newurl}", headers, fp)
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect())
+
+
 class Site:
     def __init__(self, base: str):
         self.base = base.rstrip("/")
-        self.cache: dict[str, bytes | None] = {}
+        self.cache: dict[str, tuple[bytes, dict[str, str]] | None] = {}
 
-    def get(self, path: str) -> bytes | None:
-        """The body, or None if the site doesn't serve it (404)."""
+    def fetch(self, path: str) -> tuple[bytes, dict[str, str]] | None:
+        """(body, lowercase headers), or None if the site doesn't serve it (404)."""
         if path not in self.cache:
             request = urllib.request.Request(f"{self.base}/{path}", headers={"User-Agent": "live-check", "Cache-Control": "no-cache"})
             for attempt in range(3):
                 try:
-                    with urllib.request.urlopen(request, timeout=20) as response:
-                        self.cache[path] = response.read()
+                    with _OPENER.open(request, timeout=20) as response:
+                        headers = {k.lower(): v for k, v in response.headers.items()}
+                        self.cache[path] = (response.read(), headers)
                     break
                 except urllib.error.HTTPError as error:
                     if error.code == 404:
@@ -77,17 +86,31 @@ class Site:
                 time.sleep(5)
         return self.cache[path]
 
+    def get(self, path: str) -> bytes | None:
+        res = self.fetch(path)
+        return None if res is None else res[0]
+
 
 # Cloudflare's "Web Analytics" adds this before </body> (the sites' CSP stops it
-# from running anyway). Only Cloudflare's own script, checked by its hash.
+# from running anyway). Only Cloudflare's own script with an explicit allowlist
+# of safe attributes (never event handlers like onload/onerror).
+_CF_ATTR = (
+    rb'(?:defer'
+    rb'|src="https://static\.cloudflareinsights\.com/beacon\.min\.js/[A-Za-z0-9._-]+"'
+    rb'|integrity="sha512-[A-Za-z0-9+/=]+"'
+    rb'|data-cf-beacon=\'[A-Za-z0-9{}" :,._-]+\''
+    rb'|crossorigin="anonymous")'
+)
 CLOUDFLARE_BEACON = re.compile(
-    rb'<script [^<>]*src="https://static\.cloudflareinsights\.com/beacon\.min\.js/[^"<>]*" '
-    rb'integrity="sha512-[A-Za-z0-9+/=]+"[^<>]*></script>\n?(?=</body>)')
+    rb'<script(?:\s+' + _CF_ATTR + rb')+\s*></script>\n?(?=</body>)'
+)
 
 
 def same(path: str, served: bytes, blob: str, blobs: dict[str, bytes]) -> bool:
     if path == "" or path.endswith(".html"):
-        served = CLOUDFLARE_BEACON.sub(b"", served, count=1)
+        m = CLOUDFLARE_BEACON.search(served)
+        if m and b'src="https://static.cloudflareinsights.com/beacon.min.js/' in m.group(0) and b'integrity="sha512-' in m.group(0):
+            served = served[:m.start()] + served[m.end():]
     if blob_id(served) == blob:
         return True
     if path.rsplit("/", 1)[-1] != "sw.js":
@@ -99,10 +122,28 @@ def same(path: str, served: bytes, blob: str, blobs: dict[str, bytes]) -> bool:
     return re.fullmatch(b"[0-9a-f]+".join(parts), served) is not None
 
 
+def check_headers(app: str, site: Site) -> bool:
+    res = site.fetch("")
+    if res is None:
+        return False
+    _, headers = res
+    csp = headers.get("content-security-policy", "")
+    nosniff = headers.get("x-content-type-options", "").lower()
+    if "frame-ancestors 'none'" not in csp or "'unsafe-inline'" in csp or "script-src 'self'" not in csp:
+        print(f"{app}: {site.base} has an unexpected Content-Security-Policy: {csp!r}")
+        return False
+    if nosniff != "nosniff":
+        print(f"{app}: {site.base} is missing X-Content-Type-Options: nosniff (got {nosniff!r})")
+        return False
+    return True
+
+
 def check(app: str, site: Site, commits: list[str], blobs: dict[str, bytes]) -> bool:
     newest: tuple[dict[str, str], list[str]] | None = None
     if site.get("") is None:
         print(f"{app}: {site.base} has no page at /")
+        return False
+    if not check_headers(app, site):
         return False
     for commit in commits:
         files = served_files(commit, app)
@@ -110,15 +151,18 @@ def check(app: str, site: Site, commits: list[str], blobs: dict[str, bytes]) -> 
             continue  # from before this app
         differences = []
         for path, blob in sorted(files.items()):
+            # index.html is served at "/" (not "/index.html") by common::server::landing_page.
+            if path == "index.html":
+                continue
             served = site.get(path)
-            if served is not None and not same(path, served, blob, blobs):
+            if served is None or not same(path, served, blob, blobs):
                 differences.append(path)
         if not differences:
             print(f"{app}: {site.base} serves the files of {commit[:7]}")
             return True
         if newest is None:
             newest = files, differences
-    print(f"{app}: {site.base} SERVES FILES THAT AREN'T IN ANY COMMIT of the branch.")
+    print(f"{app}: {site.base} SERVES FILES THAT AREN'T IN ANY ALLOWED COMMIT of the branch.")
     for path in newest[1] if newest else []:
         explain(app, site, path, newest[0][path], commits, blobs)
     return False
@@ -126,7 +170,10 @@ def check(app: str, site: Site, commits: list[str], blobs: dict[str, bytes]) -> 
 
 def explain(app: str, site: Site, path: str, blob: str, commits: list[str], blobs: dict[str, bytes]) -> None:
     """Where this one file comes from, or how it differs from the newest commit."""
-    served = site.get(path) or b""
+    served = site.get(path)
+    if served is None:
+        print(f"  /{path}: missing (404)")
+        return
     for commit in commits:
         old = served_files(commit, app).get(path)
         if old and same(path, served, old, blobs):
@@ -137,7 +184,7 @@ def explain(app: str, site: Site, path: str, blob: str, commits: list[str], blob
     diff = difflib.unified_diff(
         blobs[blob].decode(errors="replace").splitlines(), served.decode(errors="replace").splitlines(),
         f"{path} in the newest commit", f"{path} served", lineterm="", n=1)
-    print(f"  /{path}: in no commit")
+    print(f"  /{path}: in no allowed commit")
     for line in list(diff)[:40]:
         print(f"    {line[:300]}")
 
@@ -145,9 +192,10 @@ def explain(app: str, site: Site, path: str, blob: str, commits: list[str], blob
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--ref", default="HEAD", help="branch whose commits are allowed (default: the checked-out one)")
+    parser.add_argument("--max-commits", type=int, default=5, help="how many recent commits of --ref are accepted (default: 5)")
     parser.add_argument("sites", nargs="+", metavar="app=URL")
     args = parser.parse_args()
-    commits = git("rev-list", args.ref).decode().split()
+    commits = git("rev-list", f"-n{args.max_commits}", args.ref).decode().split()
     blobs: dict[str, bytes] = {}
     ok = True
     for pair in args.sites:

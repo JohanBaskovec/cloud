@@ -14,6 +14,9 @@
 # Same paths as on the server, so the tests run unchanged.
 set -euo pipefail
 
+ANDROID_ONLY=0
+[ "${1:-}" = "--android-only" ] && ANDROID_ONLY=1
+
 SDK=/opt/android-sdk
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -21,8 +24,11 @@ step() { echo "== $* ($SECONDS s)"; }
 
 step "Ubuntu packages"
 export DEBIAN_FRONTEND=noninteractive
-packages=(curl ca-certificates unzip sqlite3 python3 nginx)
-command -v cc >/dev/null || packages+=(build-essential)
+packages=(curl ca-certificates unzip)
+if [ "$ANDROID_ONLY" = 0 ]; then
+    packages+=(sqlite3 python3 nginx)
+    command -v cc >/dev/null || packages+=(build-essential)
+fi
 # Robolectric (the Android tests) needs Java 21 for Android 16.
 java_ok() { [ "$(javac -version 2>&1 | sed -nE 's/^javac ([0-9]+).*/\1/p')" -ge 21 ] 2>/dev/null; }
 java_ok || packages+=(openjdk-21-jdk-headless)
@@ -33,25 +39,30 @@ java_ok || for tool in java javac; do
     update-alternatives --set $tool /usr/lib/jvm/java-21-openjdk-amd64/bin/$tool
 done
 
-step "Rust"
-export PATH="$HOME/.cargo/bin:$PATH"
-if ! command -v rustup >/dev/null; then
-    curl -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$tmp/rustup-init"
-    chmod +x "$tmp/rustup-init"
-    "$tmp/rustup-init" -y --profile minimal --default-toolchain stable
-else
-    rustup toolchain install stable --profile minimal --no-self-update
-    rustup default stable
+if [ "$ANDROID_ONLY" = 0 ]; then
+    step "Rust"
+    export PATH="$HOME/.cargo/bin:$PATH"
+    if ! command -v rustup >/dev/null; then
+        rustup_url=https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init
+        curl -fsSL --proto =https --proto-redir =https "$rustup_url" -o "$tmp/rustup-init"
+        curl -fsSL --proto =https --proto-redir =https "$rustup_url.sha256" -o "$tmp/rustup-init.sha256"
+        echo "$(awk '{print $1}' "$tmp/rustup-init.sha256")  $tmp/rustup-init" | sha256sum -c --quiet
+        chmod +x "$tmp/rustup-init"
+        "$tmp/rustup-init" -y --profile minimal --default-toolchain stable
+    else
+        rustup toolchain install stable --profile minimal --no-self-update
+        rustup default stable
+    fi
+    # The commands in CLAUDE.md read this file.
+    mkdir -p "$HOME/.cargo"
+    [ -e "$HOME/.cargo/env" ] || echo 'export PATH="$HOME/.cargo/bin:$PATH"' >"$HOME/.cargo/env"
 fi
-# The commands in CLAUDE.md read this file.
-mkdir -p "$HOME/.cargo"
-[ -e "$HOME/.cargo/env" ] || echo 'export PATH="$HOME/.cargo/bin:$PATH"' >"$HOME/.cargo/env"
 
 step "Android SDK"
 # Directly with curl: Google's sdkmanager is a 170 MB download by itself.
 sdk() { # directory, file, SHA-1 (from dl.google.com/android/repository/repository2-3.xml)
     [ -e "$SDK/$1/source.properties" ] && return
-    curl -fsSL "https://dl.google.com/android/repository/$2" -o "$tmp/$2"
+    curl -fsSL --proto =https --proto-redir =https "https://dl.google.com/android/repository/$2" -o "$tmp/$2"
     echo "$3  $tmp/$2" | sha1sum -c --quiet
     mkdir "$tmp/unpacked"
     unzip -q "$tmp/$2" -d "$tmp/unpacked"

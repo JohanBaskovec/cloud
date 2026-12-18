@@ -46,7 +46,7 @@ jobs:
           path: server
           persist-credentials: false
       - run: sudo -H bash scripts/cloud-setup.sh
-      - run: sudo -H bash -c '. ~/.cargo/env && cargo build -p todo -p calendar -p notes' # the Android test runs all three
+      - run: sudo -H bash -c '. ~/.cargo/env && cargo build --locked -p todo -p calendar -p notes' # the Android test runs all three
       - run: sudo install -D android/ci-mirror.init.gradle.kts /root/.gradle/init.d/ci-mirror.init.gradle.kts
       - run: >
           sudo env -i $CLEAN SERVER_REPO=$GITHUB_WORKSPACE/server
@@ -65,7 +65,7 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo -H bash scripts/cloud-setup.sh
-      - run: sudo -H bash -c '. ~/.cargo/env && cargo build -p todo -p calendar -p notes'
+      - run: sudo -H bash -c '. ~/.cargo/env && cargo build --locked -p todo -p calendar -p notes'
       - run: sudo install -D android/ci-mirror.init.gradle.kts /root/.gradle/init.d/ci-mirror.init.gradle.kts
       - working-directory: android
         run: |
@@ -89,10 +89,6 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    permissions:
-      contents: read
-      id-token: write # for the proof below
-      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -100,11 +96,6 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo build --release --locked -p todo -p calendar -p notes
       - run: tar -czf build.tar.gz -C target/release todo calendar notes
-      # A public proof, signed by GitHub, that these programs were built here
-      # from this commit. deploy-live checks it before putting them live.
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: target/release/todo, target/release/calendar, target/release/notes
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build
@@ -117,10 +108,18 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write # the release only; the server fetches it, GitHub has no access to the server
+      id-token: write # for the proof below (only minted once all tests pass)
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build
+      - run: mkdir -p dist && tar -xzf build.tar.gz -C dist
+      # A public proof, signed by GitHub, that these programs were built here
+      # from this commit and passed all tests. dev-update and deploy-live check it.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/todo, dist/calendar, dist/notes
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -151,7 +150,9 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.DEV_KEYSTORE_PASSWORD }}
         run: |
           [ -n "$KEYSTORE" ] && [ -n "$KEYSTORE_PASSWORD" ] || { echo "::error::The dev-app environment has no DEV_KEYSTORE or DEV_KEYSTORE_PASSWORD"; exit 1; }
-          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          [ -x "$tools/apksigner" ] || tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          umask 077
           keystore=$RUNNER_TEMP/dev.keystore
           trap 'rm -f "$keystore"' EXIT
           base64 -d <<<"$KEYSTORE" >"$keystore"
