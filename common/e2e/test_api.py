@@ -384,15 +384,42 @@ with tempfile.TemporaryDirectory() as tmp:
 
         def seconds_left():
             return db("SELECT expires_at - unixepoch() FROM sessions WHERE token_hash = ?", here_hash)[0][0]
-        # The previous one: one more minute, for the requests already on their way; using it doesn't renew it.
+        # The previous one: one more minute, for in-flight sync requests only; account endpoints reject it immediately.
         assert request(PORTS["todo"], "/api/sync", {"cursor": 0}, here)[0] == 200 and 0 < seconds_left() <= 60, seconds_left()
-        db("UPDATE sessions SET created_at = created_at - 61, expires_at = expires_at - 61 WHERE token_hash = ?", here_hash)
         assert request(PORTS["todo"], "/api/me", cookie=here)[0] == 401
+        assert request(PORTS["todo"], "/api/invitations", {}, cookie=here)[0] == 401
+        assert request(PORTS["todo"], "/api/keys/done", {"old_keys": old_keys}, cookie=here)[0] == 401
+        assert request(PORTS["todo"], "/api/password", change | {"auth_key": final_auth}, cookie=here)[0] == 401
+        db("UPDATE sessions SET created_at = created_at - 61, expires_at = expires_at - 61 WHERE token_hash = ?", here_hash)
+        assert request(PORTS["todo"], "/api/sync", {"cursor": 0}, here)[0] == 401
         assert request(PORTS["todo"], "/api/me", cookie=renewed)[0] == 200
         status, _, body = request(PORTS["todo"], "/api/sync", {"cursor": 0}, renewed)
         assert status == 200 and db("SELECT (expires_at - unixepoch()) / 86400.0 > 29.9 FROM sessions WHERE token_hash = ?",
                                     hashlib.sha256(renewed.encode()).hexdigest()) == [(1,)], body
-        step("a new password gives the device that asks a new session; the previous one ends a minute later")
+        step("a new password gives the device that asks a new session; the previous one is restricted to in-flight sync for a minute")
+
+        # ---- Recovery also rotates the data key and recovery key ----
+        status, _, body = request(PORTS["todo"], "/api/recover/start", {"username": user, "recovery_auth": rotated_recovery_auth})
+        assert status == 200 and json.loads(body)["key_change"] is True, (status, body)
+        rec_new_auth, rec_new_key, rec_new_rec_auth, rec_new_rec_key = b64(32), b64(60), b64(32), b64(60)
+        rec_old_keys = "v1." + b64(76)
+        rec_rotate = {
+            "username": user, "recovery_auth": rotated_recovery_auth, "salt": b64(16), "kdf": KDF,
+            "auth_key": rec_new_auth, "wrapped_key": rec_new_key,
+            "new_recovery_auth": rec_new_rec_auth, "new_recovery_wrapped_key": rec_new_rec_key, "old_keys": rec_old_keys,
+        }
+        for missing in ("new_recovery_auth", "new_recovery_wrapped_key", "old_keys"):
+            assert request(PORTS["todo"], "/api/recover/finish", {k: v for k, v in rec_rotate.items() if k != missing})[0] == 400, missing
+        status, headers, body = request(PORTS["todo"], "/api/recover/finish", rec_rotate)
+        assert status == 200 and json.loads(body)["old_keys"] == rec_old_keys, (status, body)
+        renewed = session_of(headers)
+        final_auth = rec_new_auth
+        rotated_recovery_auth = rec_new_rec_auth
+        assert request(PORTS["todo"], "/api/recover/start", {"username": user, "recovery_auth": rec_rotate["recovery_auth"]})[0] == 401
+        status, _, body = request(PORTS["todo"], "/api/recover/start", {"username": user, "recovery_auth": rotated_recovery_auth})
+        assert status == 200 and json.loads(body)["old_keys"] == rec_old_keys, (status, body)
+        assert json.loads(request(PORTS["todo"], "/api/keys/done", {"old_keys": rec_old_keys}, cookie=renewed)[2]) == {"done": True}
+        step("recovery rotates the data key and recovery key; the old recovery key stops working")
 
         # ---- The calendar: a device syncing while others write misses nothing ----
         def cal_sync(cursor, changes=()):
@@ -422,10 +449,20 @@ with tempfile.TemporaryDirectory() as tmp:
         assert written and not missed, f"{len(missed)} of {len(written)} events missed"
         step(f"calendar: a device syncing while others write gets every event ({len(written)} written)")
 
-        # ---- API security headers, recovery lockout, oversized keys and calendar UUID normalization ----
+        # ---- API security headers, SameSite=Strict, JSON enforcement, recovery lockout, oversized keys ----
         for port in PORTS.values():
             status, headers, _ = request(port, "/api/me", cookie=renewed)
             assert status == 200 and headers.get("Cache-Control") == "no-store", (port, status, headers.get("Cache-Control"))
+            assert "SameSite=Strict" in (headers.get("Set-Cookie") or ""), headers.get("Set-Cookie")
+        for path in ("/api/invitations", "/api/logout"):
+            form_req = urllib.request.Request(
+                f"http://localhost:{PORTS['todo']}{path}", method="POST", data=b"a=1",
+                headers={"Content-Type": "application/x-www-form-urlencoded", "Cookie": f"session={renewed}"})
+            try:
+                urllib.request.urlopen(form_req)
+                assert False, f"{path} accepted form-encoded POST"
+            except urllib.error.HTTPError as e:
+                assert e.code == 415, (path, e.code)
         assert request(PORTS["todo"], "/api/login", {"username": user, "auth_key": "A" * 300})[0] == 400
         assert request(PORTS["todo"], "/api/recover/start", {"username": user, "recovery_auth": "A" * 300})[0] == 400
         rec_guesser = "203.0.113.99"
@@ -440,7 +477,7 @@ with tempfile.TemporaryDirectory() as tmp:
         res = cal_sync(0, [{"id": upper_id, "data": "v1." + b64(40), "all_day": True,
                             "start": "2027-01-04", "end": "2027-01-05", "updated_at": 1}])
         assert any(e["id"] == upper_id.lower() for e in res["events"]), res
-        step("API responses set Cache-Control: no-store; recovery attempts are limited per address; calendar normalizes UUID case")
+        step("API responses set Cache-Control: no-store and SameSite=Strict; form POSTs rejected; recovery limited per address; calendar normalizes UUID case")
     finally:
         for server in servers:
             server.terminate()
