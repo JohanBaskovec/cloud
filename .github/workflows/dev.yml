@@ -56,6 +56,8 @@ jobs:
   android-app:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      unsigned_sha256: ${{ steps.apk.outputs.sha256 }}
     env:
       CLEAN: >-
         HOME=/root LANG=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -67,7 +69,8 @@ jobs:
       - run: sudo -H bash scripts/cloud-setup.sh
       - run: sudo -H bash -c '. ~/.cargo/env && cargo build --locked -p todo -p calendar -p notes'
       - run: sudo install -D android/ci-mirror.init.gradle.kts /root/.gradle/init.d/ci-mirror.init.gradle.kts
-      - working-directory: android
+      - id: apk
+        working-directory: android
         run: |
           build() { # name, gradle options: the APK to publish, and the same for the test's local servers
             sudo env -i $CLEAN ../scripts/ci-run.sh ./gradlew -q :app:assembleDev -PdevBuild=${{ github.run_number }} "${@:2}"
@@ -76,6 +79,7 @@ jobs:
           build organizer-dev
           build local -PtodoUrl=http://localhost:3971 -PcalendarUrl=http://localhost:3972 -PnotesUrl=http://localhost:3973
           sudo env -i $CLEAN ./gradlew --stop
+          echo "sha256=$(sha256sum ../organizer-dev.apk | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
       - run: sudo env -i $CLEAN scripts/ci-run.sh scripts/emulator.sh
       - run: >
           sudo env -i $CLEAN
@@ -135,7 +139,7 @@ jobs:
   # by android-release.yml. Only GitHub's own tools run here, none of the
   # repository. organizer-dev.johanbaskovec.fr links to it.
   sign-dev-app:
-    needs: publish
+    needs: [publish, android-app]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: dev-app
@@ -148,8 +152,10 @@ jobs:
       - env:
           KEYSTORE: ${{ secrets.DEV_KEYSTORE }}
           KEYSTORE_PASSWORD: ${{ secrets.DEV_KEYSTORE_PASSWORD }}
+          EXPECTED_SHA256: ${{ needs.android-app.outputs.unsigned_sha256 }}
         run: |
           [ -n "$KEYSTORE" ] && [ -n "$KEYSTORE_PASSWORD" ] || { echo "::error::The dev-app environment has no DEV_KEYSTORE or DEV_KEYSTORE_PASSWORD"; exit 1; }
+          echo "$EXPECTED_SHA256  organizer-dev.apk" | sha256sum -c --quiet
           tools="$ANDROID_HOME/build-tools/36.0.0"
           [ -x "$tools/apksigner" ] || tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           umask 077

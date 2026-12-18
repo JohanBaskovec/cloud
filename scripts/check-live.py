@@ -122,6 +122,15 @@ def same(path: str, served: bytes, blob: str, blobs: dict[str, bytes]) -> bool:
     return re.fullmatch(b"[0-9a-f]+".join(parts), served) is not None
 
 
+def _parse_csp(csp: str) -> dict[str, list[str]]:
+    directives: dict[str, list[str]] = {}
+    for part in csp.split(";"):
+        tokens = part.strip().split()
+        if tokens:
+            directives[tokens[0].lower()] = tokens[1:]
+    return directives
+
+
 def check_headers(app: str, site: Site) -> bool:
     res = site.fetch("")
     if res is None:
@@ -129,7 +138,19 @@ def check_headers(app: str, site: Site) -> bool:
     _, headers = res
     csp = headers.get("content-security-policy", "")
     nosniff = headers.get("x-content-type-options", "").lower()
-    if "frame-ancestors 'none'" not in csp or "'unsafe-inline'" in csp or "script-src 'self'" not in csp:
+    directives = _parse_csp(csp)
+    expected = {
+        "default-src": ["'self'"],
+        "script-src": ["'self'"],
+        "object-src": ["'none'"],
+        "base-uri": ["'none'"],
+        "form-action": ["'none'"],
+        "frame-ancestors": ["'none'"],
+    }
+    bad_tokens = {"'unsafe-inline'", "'unsafe-eval'", "*"}
+    if any(directives.get(k) != v for k, v in expected.items()) or any(
+        tok.lower() in bad_tokens for vals in directives.values() for tok in vals
+    ):
         print(f"{app}: {site.base} has an unexpected Content-Security-Policy: {csp!r}")
         return False
     if nosniff != "nosniff":
