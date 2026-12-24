@@ -218,6 +218,34 @@ class ScreensTest {
 
         waitFor("everything sent") { app.repository.status.value.let { it.pending == 0 && it.state == SyncState.SYNCED } }
 
+        // Shopping list: add with an aisle, check off, clear checked, create an AI/API key.
+        ui.onNodeWithText("Shopping").performClick()
+        waitForText("Nothing on the shopping list", substring = true)
+        ui.onNodeWithText("Aisle: Other").performClick()
+        ui.onNodeWithText("Fruits & vegetables").performClick()
+        ui.onNodeWithText("Add to shopping list…").performTextInput("Tomatoes")
+        ui.onNodeWithContentDescription("Add").performClick()
+        waitForText("Tomatoes")
+        ui.onNodeWithText("Fruits & vegetables").assertExists()
+        ui.onNodeWithContentDescription("Done: Tomatoes").performClick()
+        waitForText("Checked (1)")
+        ui.onNodeWithText("Clear checked").performClick()
+        waitFor("shopping cleared") { app.shopping.data.value.items.isEmpty() }
+        ui.onNodeWithContentDescription("Menu").performClick()
+        ui.onNodeWithText("AI / API access").performClick()
+        waitForText("No active access key.")
+        ui.onNodeWithText("Create key").performClick()
+        val shopKey = SemanticsMatcher("a shopping key") { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.startsWith("shop_") && it.text.length == 69 }
+        }
+        waitFor("shopping key", 15) { ui.onAllNodes(shopKey).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Copy").performClick()
+        waitForText("Copied")
+        val shopClip = ui.activity.getSystemService(ClipboardManager::class.java).primaryClip!!
+        assertTrue(shopClip.getItemAt(0).text.startsWith("shop_"))
+        assertTrue(shopClip.description.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+        ui.onNodeWithText("Close").performClick()
+
         // The calendar: the other phones' events, and a new one.
         val events = { app.calendar.data.value.events }
         ui.onAllNodesWithText("Calendar").filterToOne(hasClickAction()).performClick()
@@ -257,13 +285,14 @@ class ScreensTest {
         waitForText("Typed in the notes app")
 
         waitFor("everything sent") {
-            listOf(app.calendar.status.value, app.notes.status.value).all { it.pending == 0 && it.state == SyncState.SYNCED }
+            listOf(app.shopping.status.value, app.calendar.status.value, app.notes.status.value).all { it.pending == 0 && it.state == SyncState.SYNCED }
         }
 
         ui.onNodeWithContentDescription("Menu").performClick()
         ui.onNodeWithText("Log out", substring = true).performClick()
         waitForText("Username")
         assertEquals(0, todos.size)
+        assertEquals(0, app.shopping.data.value.items.size)
         assertEquals(listOf(0, 0), listOf(app.calendar.data.value.events.size, app.notes.data.value.notes.size))
     }
 

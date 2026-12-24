@@ -8,6 +8,7 @@ import fr.johanbaskovec.organizer.data.LocalDb
 import fr.johanbaskovec.organizer.data.NotesRepository
 import fr.johanbaskovec.organizer.data.Session
 import fr.johanbaskovec.organizer.data.SessionStore
+import fr.johanbaskovec.organizer.data.ShoppingRepository
 import fr.johanbaskovec.organizer.data.TodoRepository
 import fr.johanbaskovec.organizer.data.Vault
 import okhttp3.OkHttpClient
@@ -42,6 +43,7 @@ class TestApp : App() {
     private fun api(url: String?) = testApi(url ?: "http://localhost:1", http)
     override val account by lazy { Account(api(serverUrl), SessionStore(this, PlainVault)) }
     override val repository by lazy { TodoRepository(LocalDb(this), api(serverUrl), account, onChange = ::todosChanged) }
+    override val shopping by lazy { ShoppingRepository(LocalDb(this, "shopping.db"), api(serverUrl), account, onChange = ::shoppingChanged) }
     override val calendar by lazy { CalendarRepository(LocalDb(this, "calendar.db"), api(calendarUrl), account, onChange = ::eventsChanged) }
     override val notes by lazy { NotesRepository(LocalDb(this, "notes.db"), api(notesUrl), account, onChange = ::notesChanged) }
 

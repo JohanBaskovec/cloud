@@ -38,10 +38,11 @@ def b64(n):
     return base64.urlsafe_b64encode(secrets.token_bytes(n)).rstrip(b"=").decode()
 
 
-def request(port, path, body=None, cookie=None, method=None, address=None):
+def request(port, path, body=None, cookie=None, method=None, address=None, bearer=None):
     """(status, headers, body as text). [address]: the client's, as nginx tells the servers."""
     headers = {"Content-Type": "application/json"} | ({"Cookie": f"session={cookie}"} if cookie else {}) \
-        | ({"X-Real-IP": address} if address else {})
+        | ({"X-Real-IP": address} if address else {}) \
+        | ({"Authorization": f"Bearer {bearer}"} if bearer else {})
     req = urllib.request.Request(f"http://localhost:{port}{path}", method=method or ("POST" if body is not None else "GET"),
                                  data=json.dumps(body).encode() if body is not None else None, headers=headers)
     try:
@@ -478,6 +479,65 @@ with tempfile.TemporaryDirectory() as tmp:
                             "start": "2027-01-04", "end": "2027-01-05", "updated_at": 1}])
         assert any(e["id"] == upper_id.lower() for e in res["events"]), res
         step("API responses set Cache-Control: no-store and SameSite=Strict; form POSTs rejected; recovery limited per address; calendar normalizes UUID case")
+
+        # ---- Plaintext shopping list: per-user Bearer token, REST API, isolation and sync ----
+        todo_port = PORTS["todo"]
+        status, _, body = request(todo_port, "/api/shopping/token", cookie=renewed)
+        assert status == 200 and json.loads(body) == {"has_token": False, "created_at": None}, (status, body)
+        status, _, body = request(todo_port, "/api/shopping/token", {}, cookie=renewed)
+        assert status == 200, (status, body)
+        shop_token = json.loads(body)["token"]
+        assert shop_token.startswith("shop_") and len(shop_token) == 69, shop_token
+        assert json.loads(request(todo_port, "/api/shopping/token", cookie=renewed)[2])["has_token"] is True
+
+        # A shopping token cannot touch encrypted todos, accounts, or token management.
+        assert request(todo_port, "/api/me", bearer=shop_token)[0] == 401
+        assert request(todo_port, "/api/sync", {"cursor": 0}, bearer=shop_token)[0] == 401
+        assert request(todo_port, "/api/shopping/token", bearer=shop_token)[0] == 401
+        assert request(todo_port, "/api/shopping", bearer="shop_invalid")[0] == 401
+
+        # Add recipe ingredients (objects with categories and plain strings), reject unknown category.
+        assert request(todo_port, "/api/shopping/items", {"items": [{"title": "Lait", "category": "bogus"}]}, bearer=shop_token)[0] == 400
+        status, _, body = request(todo_port, "/api/shopping/items", {"items": [
+            {"title": "1 kg pommes de terre", "category": "produce"},
+            {"title": "1 reblochon", "category": "dairy"},
+            "Sel",
+        ]}, bearer=shop_token)
+        assert status == 201, (status, body)
+        added = json.loads(body)["items"]
+        assert [(i["title"], i["category"]) for i in added] == [
+            ("1 kg pommes de terre", "produce"), ("1 reblochon", "dairy"), ("Sel", "other")
+        ], added
+
+        # Read list, check an item, clear checked, delete another.
+        listed = json.loads(request(todo_port, "/api/shopping", bearer=shop_token)[2])
+        assert len(listed["items"]) == 3 and "produce" in listed["categories"], listed
+        status, _, body = request(todo_port, f"/api/shopping/items/{added[0]['id']}",
+                                  {"done": True, "title": "1.5 kg pommes de terre"}, method="PATCH", bearer=shop_token)
+        assert status == 200 and json.loads(body)["done"] is True, (status, body)
+
+        # Another user cannot see or touch this user's shopping list.
+        member_shop_token = json.loads(request(todo_port, "/api/shopping/token", {}, cookie=member_cookie)[2])["token"]
+        assert json.loads(request(todo_port, "/api/shopping", bearer=member_shop_token)[2])["items"] == []
+        assert request(todo_port, f"/api/shopping/items/{added[1]['id']}", {"done": True}, method="PATCH", bearer=member_shop_token)[0] == 404
+        assert request(todo_port, f"/api/shopping/items/{added[1]['id']}", method="DELETE", bearer=member_shop_token)[0] == 404
+
+        # Sync picks up items added via Bearer token, and receives tombstones after clear-done / DELETE.
+        sync1 = json.loads(request(todo_port, "/api/shopping/sync", {"cursor": 0, "items": []}, cookie=renewed)[2])
+        assert len(sync1["items"]) == 3 and sync1["cursor"] > 0, sync1
+        cleared = json.loads(request(todo_port, "/api/shopping/clear-done", {}, bearer=shop_token)[2])
+        assert cleared == {"cleared": 1}, cleared
+        assert request(todo_port, f"/api/shopping/items/{added[2]['id']}", method="DELETE", bearer=shop_token)[0] == 204
+        sync2 = json.loads(request(todo_port, "/api/shopping/sync", {"cursor": sync1["cursor"], "items": []}, cookie=renewed)[2])
+        assert {i["id"]: i["deleted"] for i in sync2["items"]} == {added[0]["id"]: True, added[2]["id"]: True}, sync2
+
+        # Replacing or revoking the token invalidates the old one immediately.
+        shop_token2 = json.loads(request(todo_port, "/api/shopping/token", {}, cookie=renewed)[2])["token"]
+        assert request(todo_port, "/api/shopping", bearer=shop_token)[0] == 401
+        assert request(todo_port, "/api/shopping", bearer=shop_token2)[0] == 200
+        assert request(todo_port, "/api/shopping/token", method="DELETE", cookie=renewed)[0] == 204
+        assert request(todo_port, "/api/shopping", bearer=shop_token2)[0] == 401
+        step("shopping list: per-user bearer token (scoped to /api/shopping), batch add with aisles, isolation, sync tombstones, rotation & revocation")
     finally:
         for server in servers:
             server.terminate()

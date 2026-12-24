@@ -53,12 +53,16 @@ servers: `webapps-dev` and `/var/lib/dev/accounts/accounts.db`.)
 The server can't read the users' data: todos, lists, notes, and event titles,
 event notes, repeat rules and reminder settings are encrypted on the phone
 (`android/.../data/E2ee.kt`) and stored as opaque `"v1.<base64url>"` blobs.
-What stays readable: event times (start, end, all-day), and the reminder times
+What stays readable: event times (start, end, all-day), the reminder times
 of todos and single events, which the server needed to notify the websites and
-which the app still sends (a later version could stop). The event times stay
-readable on purpose (a server will tell when its owner is busy), but the
-encrypted part has a copy of them, which the app uses: the server can't move
-an event unseen.
+which the app still sends (a later version could stop), and the dedicated
+shopping list (`/api/shopping*`). The event times stay readable on purpose (a
+server will tell when its owner is busy), with an encrypted copy that the app
+uses so the server can't move an event unseen. The shopping list is stored in
+plaintext on purpose so an AI assistant can read it and add recipe ingredients
+using a per-user bearer token (hashed with SHA-256 on the server, managed from
+the app) that only grants access to `/api/shopping*` and never to encrypted
+todos, calendar events, notes or account endpoints.
 
 - **Password:** Argon2id (64 MiB, 3 passes, per-user salt) on the phone, then
   HKDF into two keys: a *login key*, sent to the server (which stores an

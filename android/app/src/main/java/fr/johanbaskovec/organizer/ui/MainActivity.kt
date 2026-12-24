@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 model.refreshPermission()
                 model.repository.open()
+                model.shopping.open()
                 model.calendar.open()
                 model.notes.open()
                 while (true) {

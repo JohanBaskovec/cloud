@@ -9,6 +9,7 @@ import fr.johanbaskovec.organizer.data.KeystoreVault
 import fr.johanbaskovec.organizer.data.LocalDb
 import fr.johanbaskovec.organizer.data.NotesRepository
 import fr.johanbaskovec.organizer.data.SessionStore
+import fr.johanbaskovec.organizer.data.ShoppingRepository
 import fr.johanbaskovec.organizer.data.Texts
 import fr.johanbaskovec.organizer.data.TodoRepository
 import fr.johanbaskovec.organizer.reminders.Reminders
@@ -36,6 +37,7 @@ open class App : Application() {
     private val httpClient by lazy { Api.defaultClient() }
     open val account by lazy { Account(Api(BuildConfig.TODO_URL, httpClient), SessionStore(this, KeystoreVault())) }
     open val repository by lazy { TodoRepository(LocalDb(this), Api(BuildConfig.TODO_URL, httpClient), account, onChange = ::todosChanged) }
+    open val shopping by lazy { ShoppingRepository(LocalDb(this, "shopping.db"), Api(BuildConfig.TODO_URL, httpClient), account, onChange = ::shoppingChanged) }
     open val calendar by lazy {
         CalendarRepository(LocalDb(this, "calendar.db"), Api(BuildConfig.CALENDAR_URL, httpClient), account, onChange = ::eventsChanged)
     }
@@ -66,6 +68,10 @@ open class App : Application() {
         updateReminders()
     }
 
+    protected fun shoppingChanged(edited: Boolean) {
+        if (edited) syncSoon("shopping", 300) { shopping.sync() }
+    }
+
     protected suspend fun eventsChanged(edited: Boolean) {
         if (edited) syncSoon("calendar", 300) { calendar.sync() }
         updateReminders()
@@ -83,15 +89,15 @@ open class App : Application() {
     suspend fun syncAll(): Boolean = syncEach() && account.finishKeyChange(::syncEach)
 
     private suspend fun syncEach(): Boolean {
-        val results = listOf(repository.sync(), calendar.sync(), notes.sync())
+        val results = listOf(repository.sync(), shopping.sync(), calendar.sync(), notes.sync())
         return results.all { it }
     }
 
     override fun onCreate() {
         super.onCreate()
         Texts.use(resources)
-        // All three now, so that logging in or out reaches each one's copy.
-        listOf(repository, calendar, notes)
+        // All four now, so that logging in or out reaches each one's copy.
+        listOf(repository, shopping, calendar, notes)
         account.onChange = ::updateReminders
         SyncWorker.schedulePeriodic(this)
         scope.launch { for (edit in serial) runCatching { edit() } }

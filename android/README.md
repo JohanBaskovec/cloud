@@ -52,6 +52,7 @@ release on GitHub.
 | `data/Texts.kt`, `res/values*/strings.xml` | The texts, in English and French |
 | `data/Account.kt`, `Session.kt` | The login shared by the three apps, stored session |
 | `data/TodoRepository.kt`, `LocalDb.kt`, `Api.kt` | Todos: local copy, unsent changes, `POST /api/sync` |
+| `data/Shopping.kt`, `ShoppingRepository.kt`, `ui/ShoppingUi.kt` | Plaintext shopping list grouped by supermarket aisle, offline sync, and per-user AI/API key management |
 | `data/Calendar.kt`, `Recurrence.kt`, `CalendarRepository.kt` | Events, repeat rules and series edits, the calendar's `POST /api/sync` |
 | `data/Notes.kt`, `NotesRepository.kt` | Notes: tags, search, merging, the notes' REST API |
 | `reminders/` | One alarm, for the next reminder; notifications |

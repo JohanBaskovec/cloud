@@ -157,9 +157,11 @@ with tempfile.TemporaryDirectory() as tmp:
         assert status == 200 and "organizer.apk" in page, (status, page[:200])
         assert get(f"http://localhost:{DEV}/")[0] == 401, "the dev page needs the dev password"
         # What the app uses gets through to the servers, without the dev password: their answer, not nginx's.
-        for path in ("/todo/api/sync", "/todo/api/invitations", "/todo/api/password", "/todo/api/keys/done", "/todo/api/logout", "/calendar/api/sync", "/notes/api/notes"):
+        for path in ("/todo/api/sync", "/todo/api/shopping", "/todo/api/shopping/sync", "/todo/api/shopping/token",
+                     "/todo/api/invitations", "/todo/api/password", "/todo/api/keys/done", "/todo/api/logout",
+                     "/calendar/api/sync", "/notes/api/notes"):
             req = urllib.request.Request(f"http://localhost:{DEV}{path}", data=b"{}", headers={"Content-Type": "application/json"},
-                                         method="GET" if path.endswith("/notes") else "POST")
+                                         method="GET" if path.endswith(("/notes", "/shopping", "/token")) else "POST")
             try:
                 urllib.request.urlopen(req)
             except urllib.error.HTTPError as e:

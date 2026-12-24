@@ -71,6 +71,8 @@ import fr.johanbaskovec.organizer.data.DEFAULT_LIST
 import fr.johanbaskovec.organizer.data.DueState
 import fr.johanbaskovec.organizer.data.MAX_LIST_NAME
 import fr.johanbaskovec.organizer.data.MAX_TITLE
+import fr.johanbaskovec.organizer.data.SHOPPING_LIST
+import fr.johanbaskovec.organizer.data.ShoppingItem
 import fr.johanbaskovec.organizer.data.Sort
 import fr.johanbaskovec.organizer.data.SyncState
 import fr.johanbaskovec.organizer.data.SyncStatus
@@ -98,14 +100,18 @@ fun TodoScreen(model: MainViewModel, data: Todos, account: AccountActions, allow
     val listId by model.listId.collectAsStateWithLifecycle()
     val sort by model.sort.collectAsStateWithLifecycle()
     val allowed by model.notificationsAllowed.collectAsStateWithLifecycle()
+    val shoppingData by model.shopping.data.collectAsStateWithLifecycle()
+    val shoppingToken by model.shoppingToken.collectAsStateWithLifecycle()
     // "Today 14:00" becomes overdue as time passes.
     val now by produceState(ZonedDateTime.now(), data) {
         while (true) { value = ZonedDateTime.now(); delay(30_000) }
     }
 
+    val isShopping = listId == SHOPPING_LIST
     val list = data.lists.find { it.id == listId } ?: data.lists.first()
     val todos = remember(data, list.id, sort) { data.todos.inList(list.id, data.lists).sorted(sort) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingShopping by rememberSaveable { mutableStateOf<String?>(null) }
     var listDialog by rememberSaveable { mutableStateOf<ListDialog?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -120,35 +126,73 @@ fun TodoScreen(model: MainViewModel, data: Todos, account: AccountActions, allow
         }
     }
 
+    fun deleteShopping(item: ShoppingItem) {
+        model.deleteShopping(item.id)
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val answer = snackbar.showSnackbar(Texts.get(R.string.deleted_item, item.title.take(40)), Texts.get(R.string.undo), duration = SnackbarDuration.Long)
+            if (answer == SnackbarResult.ActionPerformed) model.restoreShopping(item)
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(list.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold) },
+                title = {
+                    Text(
+                        if (isShopping) stringResource(R.string.shopping_list) else list.name,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.Bold,
+                    )
+                },
                 actions = {
                     Text(account.status.short(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Menu(account, sort, onSort = model::setSort, onRename = { listDialog = ListDialog.RENAME })
+                    if (isShopping) {
+                        ShoppingMenu(
+                            account,
+                            hasDone = shoppingData.items.any { it.done },
+                            onClearDone = model::clearDoneShopping,
+                            onApiAccess = model::openShoppingToken,
+                        )
+                    } else {
+                        Menu(account, sort, onSort = model::setSort, onRename = { listDialog = ListDialog.RENAME })
+                    }
                 },
             )
         },
-        bottomBar = { AddBar { model.add(it, list.id) } },
+        bottomBar = {
+            if (isShopping) ShoppingAddBar { title, category -> model.addShopping(title, category) }
+            else AddBar { model.add(it, list.id) }
+        },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             ListTabs(
-                data, list, now,
-                onOpen = { if (it == list.id) listDialog = ListDialog.RENAME else model.openList(it) },
+                data, list, isShopping, shoppingOpenCount = shoppingData.items.count { !it.done }, now = now,
+                onOpen = { if (!isShopping && it == list.id) listDialog = ListDialog.RENAME else model.openList(it) },
+                onOpenShopping = { model.openList(SHOPPING_LIST) },
                 onNew = { listDialog = ListDialog.NEW },
             )
-            if (!allowed && data.todos.any { it.reminderAt()?.isAfter(now.toInstant()) == true }) NotificationsOff { allowNotifications(true) }
-            if (todos.isEmpty()) {
-                Text(stringResource(R.string.nothing_to_do), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (isShopping) {
+                ShoppingItems(
+                    shoppingData.items,
+                    onDone = { item, done -> model.changeShopping(item.id) { it.copy(done = done) } },
+                    onOpen = { editingShopping = it.id },
+                    onClearDone = model::clearDoneShopping,
+                )
+            } else {
+                if (!allowed && data.todos.any { it.reminderAt()?.isAfter(now.toInstant()) == true }) NotificationsOff { allowNotifications(true) }
+                if (todos.isEmpty()) {
+                    Text(stringResource(R.string.nothing_to_do), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TodoItems(
+                    todos, movable = sort == Sort.MANUAL, now = now,
+                    onDone = { todo, done -> model.change(todo.id) { it.copy(done = done) } },
+                    onOpen = { editing = it.id },
+                    onMove = { ids, moved -> model.move(ids, moved) },
+                )
             }
-            TodoItems(
-                todos, movable = sort == Sort.MANUAL, now = now,
-                onDone = { todo, done -> model.change(todo.id) { it.copy(done = done) } },
-                onOpen = { editing = it.id },
-                onMove = { ids, moved -> model.move(ids, moved) },
-            )
         }
     }
 
@@ -168,12 +212,32 @@ fun TodoScreen(model: MainViewModel, data: Todos, account: AccountActions, allow
             },
         )
     }
+    val editedShopping = shoppingData.items.find { it.id == editingShopping }
+    if (editedShopping != null) {
+        ShoppingItemEditor(
+            editedShopping,
+            onClose = { editingShopping = null },
+            onDelete = { editingShopping = null; deleteShopping(editedShopping) },
+            onSave = { changed ->
+                editingShopping = null
+                model.changeShopping(changed.id) { it.copy(title = changed.title, category = changed.category) }
+            },
+        )
+    }
     listDialog?.let { dialog ->
         ListNameDialog(
             dialog, list, todoCount = todos.size,
             onClose = { listDialog = null },
             onSave = { name -> if (dialog == ListDialog.NEW) model.addList(name) else model.renameList(list.id, name) },
             onDelete = { model.deleteList(list.id) },
+        )
+    }
+    shoppingToken?.let { state ->
+        ShoppingTokenDialog(
+            state,
+            onCreate = model::createShoppingToken,
+            onDelete = model::deleteShoppingToken,
+            onClose = model::closeShoppingToken,
         )
     }
 }
@@ -196,7 +260,32 @@ private fun Menu(account: AccountActions, sort: Sort, onSort: (Sort) -> Unit, on
 }
 
 @Composable
-private fun ListTabs(data: Todos, current: TodoList, now: ZonedDateTime, onOpen: (String) -> Unit, onNew: () -> Unit) {
+private fun ShoppingMenu(account: AccountActions, hasDone: Boolean, onClearDone: () -> Unit, onApiAccess: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    fun close(action: () -> Unit) = { open = false; action() }
+    Box {
+        IconButton({ open = true }) { Icon(painterResource(R.drawable.ic_more), stringResource(R.string.menu)) }
+        DropdownMenu(open, { open = false }) {
+            if (hasDone) {
+                DropdownMenuItem({ Text(stringResource(R.string.clear_checked)) }, close(onClearDone))
+            }
+            DropdownMenuItem({ Text(stringResource(R.string.shopping_api_access)) }, close(onApiAccess))
+            AccountMenuItems(account) { open = false }
+        }
+    }
+}
+
+@Composable
+private fun ListTabs(
+    data: Todos,
+    current: TodoList,
+    isShopping: Boolean,
+    shoppingOpenCount: Int,
+    now: ZonedDateTime,
+    onOpen: (String) -> Unit,
+    onOpenShopping: () -> Unit,
+    onNew: () -> Unit,
+) {
     LazyRow(
         Modifier.fillMaxWidth().padding(bottom = 4.dp), contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
@@ -205,7 +294,7 @@ private fun ListTabs(data: Todos, current: TodoList, now: ZonedDateTime, onOpen:
             val open = data.todos.inList(list.id, data.lists).filter { !it.done }
             val overdue = open.any { it.dueLabel(now)?.state == DueState.OVERDUE }
             FilterChip(
-                list.id == current.id, { onOpen(list.id) }, { Text(list.name, maxLines = 1) },
+                !isShopping && list.id == current.id, { onOpen(list.id) }, { Text(list.name, maxLines = 1) },
                 trailingIcon = if (open.isEmpty()) null else ({
                     val colors = MaterialTheme.colorScheme
                     Badge(
@@ -213,6 +302,19 @@ private fun ListTabs(data: Todos, current: TodoList, now: ZonedDateTime, onOpen:
                         containerColor = if (overdue) colors.error else colors.surfaceContainerHighest,
                         contentColor = if (overdue) colors.onError else colors.onSurface,
                     ) { Text("${open.size}") }
+                }),
+            )
+        }
+        item(key = SHOPPING_LIST) {
+            FilterChip(
+                isShopping, onOpenShopping, { Text(stringResource(R.string.shopping_list), maxLines = 1) },
+                trailingIcon = if (shoppingOpenCount == 0) null else ({
+                    val colors = MaterialTheme.colorScheme
+                    Badge(
+                        Modifier.semantics { contentDescription = Texts.plural(R.plurals.to_do_count, shoppingOpenCount, shoppingOpenCount) },
+                        containerColor = colors.surfaceContainerHighest,
+                        contentColor = colors.onSurface,
+                    ) { Text("$shoppingOpenCount") }
                 }),
             )
         }
