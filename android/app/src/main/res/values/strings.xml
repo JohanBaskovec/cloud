@@ -279,4 +279,29 @@
         <item quantity="one">time</item>
         <item quantity="other">times</item>
     </plurals>
+    <string name="shopping_list">Shopping</string>
+    <string name="shopping_empty">Nothing on the shopping list. Add an item below.</string>
+    <string name="shopping_add_hint">Add to shopping list…</string>
+    <string name="aisle">Aisle</string>
+    <string name="cat_produce">Fruits &amp; vegetables</string>
+    <string name="cat_bakery">Bakery</string>
+    <string name="cat_meat">Meat &amp; fish</string>
+    <string name="cat_dairy">Dairy &amp; eggs</string>
+    <string name="cat_pantry">Pantry</string>
+    <string name="cat_frozen">Frozen</string>
+    <string name="cat_drinks">Drinks</string>
+    <string name="cat_household">Household &amp; hygiene</string>
+    <string name="cat_other">Other</string>
+    <string name="checked_items">Checked (%1$d)</string>
+    <string name="clear_checked">Clear checked</string>
+    <string name="shopping_api_access">AI / API access</string>
+    <string name="shopping_api_explained">Create an access key so an assistant (like Antigravity) can read and add items to your shopping list. This list isn’t end-to-end encrypted; the key never grants access to your todos, calendar or notes.</string>
+    <string name="shopping_api_loading">Checking access key…</string>
+    <string name="shopping_api_none">No active access key.</string>
+    <string name="shopping_api_active">An access key is active (created %1$s).</string>
+    <string name="shopping_api_create">Create key</string>
+    <string name="shopping_api_regenerate">Replace key</string>
+    <string name="shopping_api_revoke">Revoke key</string>
+    <string name="shopping_api_created_notice">Copy this key now and save it in your assistant. It won’t be shown again.</string>
+    <string name="shopping_api_endpoint">Address: %1$s</string>
 </resources>

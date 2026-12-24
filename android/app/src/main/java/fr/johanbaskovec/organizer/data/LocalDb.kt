@@ -13,7 +13,7 @@ import android.database.sqlite.SQLiteOpenHelper
  */
 class LocalDb(context: Context, name: String? = "todo.db") : SQLiteOpenHelper(context, name, null, 1) {
     /** NOTE_CHANGE: a note's change waiting to be sent (notes don't use the outbox, see NotesRepository). */
-    enum class Kind { TODO, LIST, EVENT, NOTE, NOTE_CHANGE }
+    enum class Kind { TODO, LIST, EVENT, NOTE, NOTE_CHANGE, SHOPPING }
 
     /** A change to send; [updatedAt] tells whether the record was edited again meanwhile. */
     data class Pending(val kind: Kind, val id: String, val updatedAt: Long)
@@ -51,6 +51,12 @@ class LocalDb(context: Context, name: String? = "todo.db") : SQLiteOpenHelper(co
     fun list(id: String): TodoList? = record(Kind.LIST, id)?.let { json.decodeFromString<TodoList>(it) }
     fun put(todo: Todo) = put(Kind.TODO, todo.id, json.encodeToString(todo))
     fun put(list: TodoList) = put(Kind.LIST, list.id, json.encodeToString(list))
+
+    // ---- Shopping ----
+
+    fun shoppingItems(): List<ShoppingItem> = records(Kind.SHOPPING).map { json.decodeFromString<ShoppingItem>(it) }
+    fun shoppingItem(id: String): ShoppingItem? = record(Kind.SHOPPING, id)?.let { json.decodeFromString<ShoppingItem>(it) }
+    fun put(item: ShoppingItem) = put(Kind.SHOPPING, item.id, json.encodeToString(item))
 
     // ---- Calendar ----
 

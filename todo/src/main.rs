@@ -1,6 +1,12 @@
+mod shopping;
 mod sync;
 
-use axum::{Router, extract::FromRef, middleware, routing::post};
+use axum::{
+    Router,
+    extract::FromRef,
+    middleware,
+    routing::{get, patch, post},
+};
 use common::{
     Accounts,
     server::{self, BoxError, env_or},
@@ -32,6 +38,15 @@ async fn main() -> Result<(), BoxError> {
 
     let api = common::accounts::router()
         .route("/sync", post(sync::sync))
+        .route("/shopping", get(shopping::list))
+        .route("/shopping/sync", post(shopping::sync))
+        .route("/shopping/items", post(shopping::add_items))
+        .route("/shopping/items/{id}", patch(shopping::update_item).delete(shopping::delete_item))
+        .route("/shopping/clear-done", post(shopping::clear_done))
+        .route(
+            "/shopping/token",
+            get(shopping::token_status).post(shopping::create_token).delete(shopping::delete_token),
+        )
         .layer(middleware::map_response(server::no_store));
 
     let app = Router::new()

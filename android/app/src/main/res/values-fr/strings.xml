@@ -292,4 +292,29 @@
         <item quantity="many">fois</item>
         <item quantity="other">fois</item>
     </plurals>
+    <string name="shopping_list">Courses</string>
+    <string name="shopping_empty">Rien sur la liste de courses. Ajoutez un article en bas.</string>
+    <string name="shopping_add_hint">Ajouter aux courses…</string>
+    <string name="aisle">Rayon</string>
+    <string name="cat_produce">Fruits &amp; légumes</string>
+    <string name="cat_bakery">Boulangerie</string>
+    <string name="cat_meat">Viande &amp; poisson</string>
+    <string name="cat_dairy">Frais &amp; crèmerie</string>
+    <string name="cat_pantry">Épicerie</string>
+    <string name="cat_frozen">Surgelés</string>
+    <string name="cat_drinks">Boissons</string>
+    <string name="cat_household">Maison &amp; hygiène</string>
+    <string name="cat_other">Autre</string>
+    <string name="checked_items">Cochés (%1$d)</string>
+    <string name="clear_checked">Effacer cochés</string>
+    <string name="shopping_api_access">Accès IA / API</string>
+    <string name="shopping_api_explained">Créez une clé d’accès pour qu’un assistant (comme Antigravity) puisse lire et ajouter des articles à votre liste de courses. Cette liste n’est pas chiffrée de bout en bout ; la clé ne donne jamais accès à vos tâches, votre agenda ni vos notes.</string>
+    <string name="shopping_api_loading">Vérification de la clé d’accès…</string>
+    <string name="shopping_api_none">Aucune clé d’accès active.</string>
+    <string name="shopping_api_active">Une clé d’accès est active (créée le %1$s).</string>
+    <string name="shopping_api_create">Créer une clé</string>
+    <string name="shopping_api_regenerate">Remplacer la clé</string>
+    <string name="shopping_api_revoke">Révoquer la clé</string>
+    <string name="shopping_api_created_notice">Copiez cette clé maintenant et enregistrez-la dans votre assistant. Elle ne sera plus affichée.</string>
+    <string name="shopping_api_endpoint">Adresse : %1$s</string>
 </resources>

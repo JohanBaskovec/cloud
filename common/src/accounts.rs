@@ -279,7 +279,7 @@ where
 /// Like [`AuthUser`], but rejects expiring grace sessions left briefly after a
 /// password change: only in-flight data requests may use them, never account
 /// endpoints (`/me`, `/invitations`, `/password`, `/keys/done`).
-struct FreshUser(AuthUser);
+pub struct FreshUser(pub AuthUser);
 
 impl<S> FromRequestParts<S> for FreshUser
 where
@@ -1138,7 +1138,18 @@ async fn new_session<'e>(db: impl sqlx::Executor<'e, Database = sqlx::Sqlite>, u
     Ok(token)
 }
 
-fn hash_token(token: &str) -> String {
+pub fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut bytes = [0u8; N];
+    rand::fill(&mut bytes);
+    bytes
+}
+
+/// 256 random bits as 64 lowercase hex characters.
+pub fn random_token() -> String {
+    hex::encode(random_bytes::<32>())
+}
+
+pub fn hash_token(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 

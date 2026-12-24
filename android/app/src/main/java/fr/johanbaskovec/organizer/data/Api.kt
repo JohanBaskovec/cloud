@@ -282,6 +282,23 @@ class Api(
     fun sync(request: SyncRequest, token: String): SyncReply =
         json.decodeFromString(post("/sync", json.encodeToString(request), token).first)
 
+    fun shoppingSync(request: ShoppingSyncRequest, token: String): ShoppingSyncReply =
+        json.decodeFromString(post("/shopping/sync", json.encodeToString(request), token).first)
+
+    fun shoppingTokenStatus(token: String): ShoppingTokenStatus {
+        val reply = call("GET", "/shopping/token", null, token)
+        if (!reply.ok) throw UserError(errorMessage(reply))
+        return json.decodeFromString(reply.body)
+    }
+
+    fun createShoppingToken(token: String): ShoppingTokenCreated =
+        json.decodeFromString(post("/shopping/token", "{}", token).first)
+
+    fun deleteShoppingToken(token: String) {
+        val reply = call("DELETE", "/shopping/token", null, token)
+        if (!reply.ok) throw UserError(errorMessage(reply))
+    }
+
     /** The calendar's sync (on the calendar's server). */
     fun calendarSync(request: CalendarSyncRequest, token: String): CalendarSyncReply =
         json.decodeFromString(post("/sync", json.encodeToString(request), token).first)

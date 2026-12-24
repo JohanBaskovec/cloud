@@ -6,7 +6,7 @@ pub mod accounts;
 pub mod error;
 pub mod server;
 
-pub use accounts::{Accounts, AuthUser};
+pub use accounts::{Accounts, AuthUser, FreshUser};
 pub use error::AppError;
 
 /// The page every app serves outside `/api`: a link to the Android app.

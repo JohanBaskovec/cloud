@@ -13,6 +13,7 @@ import fr.johanbaskovec.organizer.data.CalendarEvent
 import fr.johanbaskovec.organizer.data.DEFAULT_LIST
 import fr.johanbaskovec.organizer.data.NotePatch
 import fr.johanbaskovec.organizer.data.OfflineError
+import fr.johanbaskovec.organizer.data.ShoppingItem
 import fr.johanbaskovec.organizer.data.Sort
 import fr.johanbaskovec.organizer.data.SyncState
 import fr.johanbaskovec.organizer.data.SyncStatus
@@ -46,6 +47,14 @@ sealed interface InviteState {
     data class Failed(val message: String) : InviteState
 }
 
+/** The shopping list API key dialog, while it's open. */
+sealed interface ShoppingTokenState {
+    data object Loading : ShoppingTokenState
+    data class Status(val hasToken: Boolean, val createdAt: Long? = null, val busy: Boolean = false, val error: String = "") : ShoppingTokenState
+    data class Created(val token: String, val createdAt: Long) : ShoppingTokenState
+    data class Failed(val message: String) : ShoppingTokenState
+}
+
 /** The password change page, while it's open. */
 sealed interface PasswordChange {
     data class Editing(val busy: Boolean = false, val error: String = "") : PasswordChange
@@ -56,6 +65,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val app = app as App
     val account = this.app.account
     val repository = this.app.repository
+    val shopping = this.app.shopping
     val calendar = this.app.calendar
     val notes = this.app.notes
     private val prefs = app.getSharedPreferences("ui", Context.MODE_PRIVATE)
@@ -76,16 +86,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** The invitation dialog (administrators), while it's open. */
     val invitation = MutableStateFlow<InviteState?>(null)
 
+    /** The shopping API token dialog, while it's open. */
+    val shoppingToken = MutableStateFlow<ShoppingTokenState?>(null)
+
     /** The password change page, while it's open. */
     val passwordChange = MutableStateFlow<PasswordChange?>(null)
 
-    /** The three apps' sync, as one: the worst state, all the changes still to send. */
-    val status: StateFlow<SyncStatus> = combine(repository.status, calendar.status, notes.status) { a, b, c ->
-        val all = listOf(a, b, c)
+    /** All repositories' sync, as one: the worst state, all the changes still to send. */
+    val status: StateFlow<SyncStatus> = combine(repository.status, shopping.status, calendar.status, notes.status) { a, b, c, d ->
+        val all = listOf(a, b, c, d)
         val state = listOf(SyncState.ERROR, SyncState.OFFLINE, SyncState.SYNCING, SyncState.SYNCED, SyncState.IDLE).first { s -> all.any { it.state == s } }
         SyncStatus(
             state, all.sumOf { it.pending },
-            lastSync = all.mapNotNull { it.lastSync }.takeIf { it.size == 3 }?.min(),
+            lastSync = all.mapNotNull { it.lastSync }.takeIf { it.size == all.size }?.min(),
             error = all.firstOrNull { it.state == SyncState.ERROR }?.error ?: "",
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, SyncStatus())
@@ -93,6 +106,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             repository.open()
+            shopping.open()
             calendar.open()
             notes.open()
         }
@@ -101,6 +115,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             account.session.collect {
                 if (it == null) {
                     invitation.value = null
+                    shoppingToken.value = null
                     passwordChange.value = null
                     openNote.value = null
                     recoveryKey.value = null
@@ -236,6 +251,63 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun addList(name: String) = edit { openList(repository.addList(name)) }
     fun renameList(id: String, name: String) = edit { repository.renameList(id, name) }
     fun deleteList(id: String) = edit { repository.deleteList(id); openList(DEFAULT_LIST) }
+
+    // ---- Shopping ----
+
+    fun addShopping(title: String, category: String) = edit { shopping.addItem(title, category) }
+    fun changeShopping(id: String, change: (ShoppingItem) -> ShoppingItem) = edit { shopping.editItem(id, change) }
+    fun deleteShopping(id: String) = edit { shopping.deleteItem(id) }
+    fun restoreShopping(item: ShoppingItem) = edit { shopping.restoreItem(item) }
+    fun clearDoneShopping() = edit { shopping.clearDone() }
+
+    fun openShoppingToken() {
+        shoppingToken.value = ShoppingTokenState.Loading
+        viewModelScope.launch {
+            shoppingToken.value = try {
+                val st = shopping.tokenStatus()
+                ShoppingTokenState.Status(st.hasToken, st.createdAt)
+            } catch (e: Exception) {
+                val known = e is UserError || e is OfflineError
+                ShoppingTokenState.Failed(if (known) e.message!! else Texts.get(R.string.error_unexpected, e.message ?: e.toString()))
+            }
+        }
+    }
+
+    fun createShoppingToken() {
+        val current = shoppingToken.value as? ShoppingTokenState.Status
+        if (current?.busy == true) return
+        shoppingToken.value = current?.copy(busy = true, error = "") ?: ShoppingTokenState.Loading
+        viewModelScope.launch {
+            shoppingToken.value = try {
+                val created = shopping.createToken()
+                ShoppingTokenState.Created(created.token, created.createdAt)
+            } catch (e: Exception) {
+                val known = e is UserError || e is OfflineError
+                val message = if (known) e.message!! else Texts.get(R.string.error_unexpected, e.message ?: e.toString())
+                current?.copy(busy = false, error = message) ?: ShoppingTokenState.Failed(message)
+            }
+        }
+    }
+
+    fun deleteShoppingToken() {
+        val current = shoppingToken.value as? ShoppingTokenState.Status
+        if (current?.busy == true) return
+        shoppingToken.value = current?.copy(busy = true, error = "") ?: ShoppingTokenState.Loading
+        viewModelScope.launch {
+            shoppingToken.value = try {
+                shopping.deleteToken()
+                ShoppingTokenState.Status(hasToken = false)
+            } catch (e: Exception) {
+                val known = e is UserError || e is OfflineError
+                val message = if (known) e.message!! else Texts.get(R.string.error_unexpected, e.message ?: e.toString())
+                current?.copy(busy = false, error = message) ?: ShoppingTokenState.Failed(message)
+            }
+        }
+    }
+
+    fun closeShoppingToken() {
+        if ((shoppingToken.value as? ShoppingTokenState.Status)?.busy != true) shoppingToken.value = null
+    }
 
     // ---- Calendar ----
 
